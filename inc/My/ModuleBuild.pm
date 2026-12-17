@@ -30,6 +30,14 @@ sub ACTION_libfoo
   $self->config_data(libfoo => 1);
 }
 
+# Not part of the default build: it downloads Affix from CPAN.
+# Run "./Build affix" to build the plain and nofast variants into _affix/.
+sub ACTION_affix
+{
+  require My::Affix;
+  My::Affix->build_affix;
+}
+
 sub ACTION_clean
 {
   my($self) = @_;

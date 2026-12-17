@@ -4,19 +4,93 @@ use strict;
 use warnings;
 use v5.10;
 use FFI::Performance;
-use Benchmark qw( timethese cmpthese );
+use Benchmark qw( timeit cmpthese timestr );
+use Storable qw( nfreeze thaw );
 
-my %tests;
+# Each implementation is loaded and timed in its own child process.  This
+# keeps them from affecting each other, and is required for Affix and
+# AffixNoFast, which are two builds of the same Affix package.
 
-foreach my $type (sort qw( Inline Platypus PlatypusSl Raw Sweet SweetLite SweetLite2 XS OO ))
+my $iterations = $ENV{FFI_PERFORMANCE_ITERATIONS} || 1024*1024*10;
+
+my @tests = (
+  '01 single integer argument and return',
+  '02 single string argument and return ',
+  '03 many integer arguments            ',
+  '04 pointer to integer test           ',
+  '05 array of integer test             ',
+);
+
+my %results;
+
+foreach my $type (sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw Sweet SweetLite SweetLite2 XS OO ))
 {
   next if $type eq 'Sweet';
+  my $results = run_child($type);
+  next unless $results;
+  foreach my $i (keys %$results)
+  {
+    $results{$tests[$i]}->{$type} = $results->{$i};
+  }
+}
+
+foreach my $test (sort keys %results)
+{
+  my $results = $results{$test};
+  my @types = sort keys %$results;
+  say '';
+  say "## $test ##";
+  say '';
+  say "Benchmark: timing $iterations iterations of @{[ join ', ', @types ]}...";
+  foreach my $type (@types)
+  {
+    my $r = $results->{$type};
+    printf "%10s: %s\n", $type, timestr($r);
+    say "            (warning: too few iterations for a reliable count)"
+      if $r->cpu_a < 0.4;
+  }
+
+  say '';
+  cmpthese($results);
+}
+
+sub run_child
+{
+  my($type) = @_;
+
+  pipe(my $reader, my $writer) or die "pipe: $!";
+  my $pid = fork // die "fork: $!";
+
+  if($pid == 0)
+  {
+    close $reader;
+    my $results = time_impl($type);
+    print {$writer} nfreeze($results) if $results;
+    close $writer;
+    # skip END blocks and global destruction of the FFI libraries in the child
+    require POSIX;
+    POSIX::_exit($results ? 0 : 1);
+  }
+
+  close $writer;
+  my $frozen = do { local $/; <$reader> };
+  close $reader;
+  waitpid $pid, 0;
+
+  return unless $? == 0 && length $frozen;
+  thaw($frozen);
+}
+
+sub time_impl
+{
+  my($type) = @_;
+
   my(@impl_tests) = eval '# line '. __LINE__ . ' "' . __FILE__ . "\n" . qq{
     package
       test::$type;
-    
+
     use FFI::Performance::$type;
-    
+
     (
       sub {
         my \$result = test1(22);
@@ -33,27 +107,17 @@ foreach my $type (sort qw( Inline Platypus PlatypusSl Raw Sweet SweetLite SweetL
   {
     warn $error;
     warn "no $type";
-    next;
+    return;
   }
-  
-  $tests{'01 single integer argument and return'}->{$type} = $impl_tests[0];
-  $tests{'02 single string argument and return '}->{$type} = $impl_tests[1] if defined $impl_tests[1];
-  $tests{'03 many integer arguments            '}->{$type} = $impl_tests[2];
-  $tests{'04 pointer to integer test           '}->{$type} = $impl_tests[3] if defined $impl_tests[3];
-  $tests{'05 array of integer test             '}->{$type} = $impl_tests[4] if defined $impl_tests[4];
+
+  # avoid warning.  ignore fatal
+  eval q{ Inline->init } if $type eq 'Inline';
+
+  my %results;
+  foreach my $i (0..$#impl_tests)
+  {
+    next unless defined $impl_tests[$i];
+    $results{$i} = timeit($iterations, $impl_tests[$i]);
+  }
+  \%results;
 }
-
-# avoid warning.  ignore fatal
-eval q{ Inline->init };
-
-foreach my $test (sort keys %tests)
-{
-  say '';
-  say "## $test ##";
-  say '';
-  my $results = timethese(1024*1024*10, $tests{$test});
-  
-  say '';
-  cmpthese($results);
-}
-

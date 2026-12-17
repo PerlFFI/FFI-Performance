@@ -1,0 +1,15 @@
+--- a/lib/Affix.c
++++ b/lib/Affix.c
+@@ -3474,8 +3474,10 @@
+      * trigger, including pointers, lvalues, enums, structs, callbacks, output
+      * parameters, variadic calls, and unsupported scalar shapes. */
+     affix->fast_xsub = nullptr;
+-    if (!is_variadic && affix->num_out_params == 0 && affix->all_plain_scalars)
+-        affix->fast_xsub = _select_fast_xsub(affix);
++    /* FFI-Performance: specialized XSUB selection disabled so that every
++     * binding uses the general-purpose dispatch path. See
++     * https://github.com/PerlFFI/FFI-Platypus/issues/423 */
++    (void)_select_fast_xsub;
+ 
+     if (out_param_count > 0) {
+         affix->out_param_info = safemalloc(sizeof(OutParamInfo) * out_param_count);
