@@ -23,7 +23,7 @@ my @tests = (
 
 my %results;
 
-foreach my $type (sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw Sweet SweetLite SweetLite2 XS OO ))
+foreach my $type (sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw Sweet SweetLite2 XS OO ))
 {
   next if $type eq 'Sweet';
   my $results = run_child($type);
