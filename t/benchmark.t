@@ -66,6 +66,12 @@ foreach my $case (
   [ FakePartialWriteBack     => qr/06 writable pointer to integer test: wrong result: .* returned 9, scalars became 4 and 4 \(expected 9, 4 and 5\)/ ],
   [ FakeWriteBackWrongReturn => qr/06 writable pointer to integer test: wrong result: .* returned 10, scalars became 4 and 5 \(expected 9, 4 and 5\)/ ],
   [ FakeWriteBackDies        => qr/06 writable pointer to integer test: died: FakeWriteBackDies: cannot write back/ ],
+  [ FakeVoidNoop             => qr/08 no arguments, void return: test_void call count went from 0 to 0 \(expected one more\)/ ],
+  [ FakeRoundedSint64        => qr/15 signed 64-bit integer argument and return: test_sint64\(-9223372036854775807\) returned -9\.22337203685478e\+18/ ],
+  [ FakeRoundedUint64        => qr/16 unsigned 64-bit integer argument and return: test_uint64\(18446744073709551615\) returned 1\.84467440737096e\+19/ ],
+  [ FakeSwappedRecord        => qr/23 record passed by pointer: test_point_ptr\(\{3, 4\}\) returned 403 \(expected 304\)/ ],
+  [ FakeAliasedRecord        => qr/25 record returned by value: test_point_ret\(5, 6\) then \(7, 8\) gave \{7 8\} and \{7 8\}/ ],
+  [ FakeTruncatedVarargs     => qr/26 variadic function: .* returned 1705032704 \(expected 6000000000\)/ ],
 )
 {
   my($type, $reason) = @$case;

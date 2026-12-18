@@ -12,6 +12,7 @@ int test5(int size, int *a);
 /* see foo.c and FFI::Performance::Cases */
 int      test_zero(void);
 void     test_void(void);
+int      test_void_count(void);
 int8_t   test_sint8(int8_t);
 uint8_t  test_uint8(uint8_t);
 int16_t  test_sint16(int16_t);

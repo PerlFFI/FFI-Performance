@@ -8,7 +8,7 @@ use base qw( Exporter );
 
 our @EXPORT = qw(
   test1 test2 test3
-  test_zero test_void
+  test_zero test_void test_void_count
   test_sint8 test_uint8 test_sint16 test_uint16
   test_sint32 test_uint32 test_sint64 test_uint64
   test_float test_double test_double_pair test_mixed test_int6
@@ -60,6 +60,7 @@ sub test3 { $test3->call(@_) }
     # name             => [ return, args... ]
     test_zero        => [ FFI::Raw::int ],
     test_void        => [ FFI::Raw::void ],
+    test_void_count  => [ FFI::Raw::int ],
     test_sint8       => [ FFI::Raw::char,   FFI::Raw::char   ],
     test_uint8       => [ FFI::Raw::uchar,  FFI::Raw::uchar  ],
     test_sint16      => [ FFI::Raw::short,  FFI::Raw::short  ],

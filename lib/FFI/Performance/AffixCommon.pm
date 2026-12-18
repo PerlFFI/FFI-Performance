@@ -59,6 +59,7 @@ sub bind
     test5            => [ [ $Int, $IntPtr ]          => $Int    ],
     test_zero        => [ []                         => $Int    ],
     test_void        => [ []                         => Affix::Void()   ],
+    test_void_count  => [ []                         => $Int    ],
     test_sint8       => [ [ Affix::SInt8() ]         => Affix::SInt8()  ],
     test_uint8       => [ [ Affix::UInt8() ]         => Affix::UInt8()  ],
     test_sint16      => [ [ Affix::SInt16() ]        => Affix::SInt16() ],
@@ -78,7 +79,10 @@ sub bind
     test_point_ptr   => [ [ Affix::Pointer([$Point]) ] => Affix::SInt32() ],
     test_point_val   => [ [ $Point ]                 => Affix::SInt32() ],
     test_point_ret   => [ [ Affix::SInt32(), Affix::SInt32() ] => $Point ],
-    # variadic: one fixed int, then sint64 values
+    # variadic: one fixed int, then sint64 values.  Affix v1.4.4 does not
+    # use the declared VarArgs type: it rebuilds the variadic part of the
+    # signature on every call from the arguments, and passes a plain
+    # integer as sint32.  make_varargs coerces the values to SInt64.
     test_varargs     => [ [ $Int, Affix::VarArgs([Affix::SInt64()]) ] => Affix::SInt64() ],
     test_callback    => [ [ Affix::Callback([ [$Int] => $Int ]), $Int ] => $Int ],
   );
@@ -101,7 +105,7 @@ sub dispatch { %DISPATCH }
 
 our @FUNCTIONS = qw(
   test1 test2 test3 test4 test5
-  test_zero test_void
+  test_zero test_void test_void_count
   test_sint8 test_uint8 test_sint16 test_uint16
   test_sint32 test_uint32 test_sint64 test_uint64
   test_float test_double test_double_pair test_mixed test_int6
@@ -110,15 +114,27 @@ our @FUNCTIONS = qw(
   test_varargs test_callback
 );
 
-our @HELPERS = qw( make_point point_xy make_callback opaque_address );
+our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs );
 
-# Helpers used by FFI::Performance::Cases outside the timed code.  Records
-# are hash references; callbacks are plain code references, which Affix
-# wraps on each call; opaque pointers are Affix pointer objects.
+# Helpers used by FFI::Performance::Cases outside the timed code.
+#
+# Records are hash references.  Opaque pointers are Affix pointer objects.
+#
+# Callbacks are plain code references.  On the first call Affix creates a
+# reverse trampoline and caches it in a registry keyed by the code
+# reference's address; the correctness check makes that first call before
+# timing starts, so the timed calls measure steady-state callback
+# invocation plus the per-call registry lookup, not trampoline creation.
+#
+# Variadic values are coerced to SInt64 (see test_varargs above).  The
+# coercion is attached to copies of the values once, here, so the timed
+# call does not include it; Affix still reads the coercion and rebuilds the
+# variadic signature on every call, which the timed call does include.
 sub make_point     { +{ x => $_[0], y => $_[1] } }
 sub point_xy       { @{ $_[0] }{qw( x y )} }
 sub make_callback  { $_[0] }
 sub opaque_address { Affix::address($_[0]) }
+sub make_varargs   { my @values = @_; Affix::coerce(Affix::SInt64(), $_) for @values; \@values }
 
 sub install_helpers
 {

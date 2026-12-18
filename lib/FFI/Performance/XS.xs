@@ -273,6 +273,10 @@ void
 test_void()
 
 
+int
+test_void_count()
+
+
 IV
 test_sint8(x)
     IV x
@@ -327,6 +331,8 @@ test_uint32(x)
     RETVAL
 
 
+#if IVSIZE >= 8
+
 IV
 test_sint64(x)
     IV x
@@ -343,6 +349,8 @@ test_uint64(x)
     RETVAL = test_uint64((uint64_t) x);
   OUTPUT:
     RETVAL
+
+#endif
 
 
 NV
@@ -365,6 +373,8 @@ test_double_pair(a, b)
     NV b
 
 
+#if IVSIZE >= 8
+
 NV
 test_mixed(a, b, c, d, e, f)
     IV a
@@ -377,6 +387,8 @@ test_mixed(a, b, c, d, e, f)
     RETVAL = test_mixed((int8_t) a, (uint16_t) b, (int32_t) c, (int64_t) d, (float) e, (double) f);
   OUTPUT:
     RETVAL
+
+#endif
 
 
 int
@@ -447,6 +459,8 @@ test_point_ret(x, y)
     RETVAL
 
 
+#if IVSIZE >= 8
+
 IV
 test_varargs(count, ...)
     int count
@@ -464,6 +478,8 @@ test_varargs(count, ...)
     }
   OUTPUT:
     RETVAL
+
+#endif
 
 
 int

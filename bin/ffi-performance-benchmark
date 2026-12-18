@@ -52,6 +52,7 @@ my %results;       # case name => type => Benchmark
 my %unavailable;   # type => reason
 my %unsupported;   # type => [ "case: reason" ]
 my %failed;        # type => reason
+my %versions;      # type => [ "Module version (path)" ]
 
 foreach my $type (@types)
 {
@@ -74,6 +75,7 @@ foreach my $type (@types)
     $results{$cases[$i]->{name}}->{$type} = $child->{results}->{$i};
   }
   $unsupported{$type} = $child->{unsupported} if @{ $child->{unsupported} };
+  $versions{$type} = $child->{versions};
 }
 
 foreach my $test (sort keys %results)
@@ -94,6 +96,20 @@ foreach my $test (sort keys %results)
 
   say '';
   cmpthese($results);
+}
+
+# The FFI modules each implementation actually loaded, so a run can be
+# attributed to the right versions (and a change mid-run is visible).
+if(%versions)
+{
+  say '';
+  say '## Versions ##';
+  say '';
+  say "  perl $^V";
+  foreach my $type (sort keys %versions)
+  {
+    say "  $type: ", (@{ $versions{$type} } ? join('; ', @{ $versions{$type} }) : 'no FFI modules');
+  }
 }
 
 if(%unavailable)
@@ -194,5 +210,15 @@ sub time_impl
     $results{$i} = timeit($iterations, $prepared->{code});
   }
 
-  return { results => \%results, unsupported => \@unsupported };
+  my @versions;
+  foreach my $module (qw( FFI::Platypus Affix FFI::Raw Inline::C ))
+  {
+    (my $file = "$module.pm") =~ s{::}{/}g;
+    next unless $INC{$file};
+    no strict 'refs';
+    my $version = ${"${module}::VERSION"} // 'unknown';
+    push @versions, "$module $version ($INC{$file})";
+  }
+
+  return { results => \%results, unsupported => \@unsupported, versions => \@versions };
 }

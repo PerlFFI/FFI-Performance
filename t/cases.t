@@ -3,6 +3,7 @@ use warnings;
 use Test::More;
 use FFI::Performance::Cases;
 use Storable qw( nfreeze thaw );
+use Config;
 
 # For each implementation, check every case in FFI::Performance::Cases
 # (without timing it) and compare which cases it supports with the
@@ -31,6 +32,19 @@ my %expected = (
   # FFI::Raw: no pointers to scalars, arrays, records or variadic functions
   Raw         => [ qw( 01 02 03 ), @scalar, @opaque, @callback ],
 );
+
+# With 32-bit Perl integers, XS and Inline cannot represent int64_t and
+# uint64_t, so they leave out the cases that need them.
+# FFI_PERFORMANCE_TEST_IVSIZE overrides the IV size, to check this matrix
+# against a build with the 64-bit functions compiled out.
+my $ivsize = $ENV{FFI_PERFORMANCE_TEST_IVSIZE} || $Config{ivsize};
+if($ivsize < 8)
+{
+  my %needs_64bit = map { $_ => 1 } qw( 15 16 20 );
+  $expected{Inline} = [ grep { !$needs_64bit{$_} } @{ $expected{Inline} } ];
+  $needs_64bit{26} = 1;
+  $expected{XS}     = [ grep { !$needs_64bit{$_} } @{ $expected{XS} } ];
+}
 
 my %optional = (
   Affix       => '_affix/plain',

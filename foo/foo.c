@@ -47,6 +47,8 @@ static int test_opaque_target = 0;
 
 int      test_zero(void)                { return 42; }
 void     test_void(void)                { test_void_calls++; }
+/* not timed: lets the correctness check confirm that test_void was called */
+int      test_void_count(void)          { return test_void_calls; }
 int8_t   test_sint8(int8_t x)           { return x; }
 uint8_t  test_uint8(uint8_t x)          { return x; }
 int16_t  test_sint16(int16_t x)         { return x; }
@@ -74,8 +76,9 @@ test_int6(int a, int b, int c, int d, int e, int f)
 void *test_opaque_new(void)   { return &test_opaque_target; }
 void *test_opaque(void *p)    { return p; }
 
-int32_t test_point_ptr(const test_point_t *p) { return p->x + p->y; }
-int32_t test_point_val(test_point_t p)        { return p.x + p.y; }
+/* order-sensitive, so swapped or misplaced members are detected */
+int32_t test_point_ptr(const test_point_t *p) { return p->x * 100 + p->y; }
+int32_t test_point_val(test_point_t p)        { return p.x * 100 + p.y; }
 
 test_point_t
 test_point_ret(int32_t x, int32_t y)

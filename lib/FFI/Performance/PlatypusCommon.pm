@@ -2,14 +2,13 @@ package FFI::Performance::PlatypusCommon;
 
 use strict;
 use warnings;
-use FFI::Platypus 1.00;
+use FFI::Platypus 2.12;
 use FFI::CheckLib qw( find_lib );
 
 # Shared by FFI::Performance::Platypus (attached xsubs) and
-# FFI::Performance::PlatypusSl (function objects) for the signatures in
-# FFI::Performance::Cases beyond test1..test5.  Both use the same
-# FFI::Platypus object, types and record class, so they differ only in how
-# the function is called.
+# FFI::Performance::PlatypusSl (function objects) for every signature in
+# FFI::Performance::Cases.  Both use the same api => 2 FFI::Platypus object,
+# types and record class, so they differ only in how the function is called.
 
 package
   FFI::Performance::PlatypusCommon::Point;
@@ -24,7 +23,8 @@ record_layout_1(
 package FFI::Performance::PlatypusCommon;
 
 our @FUNCTIONS = qw(
-  test_zero test_void
+  test1 test2 test3 test4 test5
+  test_zero test_void test_void_count
   test_sint8 test_uint8 test_sint16 test_uint16
   test_sint32 test_uint32 test_sint64 test_uint64
   test_float test_double test_double_pair test_mixed test_int6
@@ -33,11 +33,17 @@ our @FUNCTIONS = qw(
   test_varargs test_callback
 );
 
-our @HELPERS = qw( make_point point_xy make_callback opaque_address );
+our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs );
 
 my %signatures = (
+  test1            => [ ['int']                                   => 'int'    ],
+  test2            => [ ['string']                                => 'string' ],
+  test3            => [ [ ('int') x 10 ]                          => 'int'    ],
+  test4            => [ ['int*', 'int*']                          => 'int'    ],
+  test5            => [ ['int', 'int[]']                          => 'int'    ],
   test_zero        => [ []                                        => 'int'    ],
   test_void        => [ []                                        => 'void'   ],
+  test_void_count  => [ []                                        => 'int'    ],
   test_sint8       => [ ['sint8']                                 => 'sint8'  ],
   test_uint8       => [ ['uint8']                                 => 'uint8'  ],
   test_sint16      => [ ['sint16']                                => 'sint16' ],
@@ -85,6 +91,8 @@ sub make_point     { FFI::Performance::PlatypusCommon::Point->new( x => $_[0], y
 sub point_xy       { ($_[0]->x, $_[0]->y) }
 sub make_callback  { ffi()->closure($_[0]) }
 sub opaque_address { $_[0] }
+# the variadic types are fixed when the function is attached
+sub make_varargs   { [ @_ ] }
 
 # Install the helpers into an implementation's package.
 sub install_helpers

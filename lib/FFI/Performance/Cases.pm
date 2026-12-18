@@ -28,19 +28,29 @@ use warnings;
 #   point_xy($point)       ($x, $y) of such a record
 #   make_callback($code)   a callback in the implementation's representation
 #   opaque_address($ptr)   the address of an opaque pointer, as an integer
+#   make_varargs(@values)  an array reference of the values to pass as int64_t
+#                          variadic arguments, prepared however the
+#                          implementation needs (Affix must coerce them, see
+#                          FFI::Performance::AffixCommon).  An array
+#                          reference, so the prepared scalars themselves are
+#                          passed, not copies.
+#
+# Integer results are compared as exact decimal strings, not with ==, which
+# would accept a 64-bit integer rounded to a double.
 
-# scalar identity cases: [ number, label, function, argument ]
+# scalar identity cases: [ number, label, function, argument, kind ]
+# The 64-bit values cannot be represented exactly as doubles.
 my @identity = (
-  [ '09', 'signed 8-bit integer',    test_sint8  => '-100' ],
-  [ '10', 'unsigned 8-bit integer',  test_uint8  => '200' ],
-  [ '11', 'signed 16-bit integer',   test_sint16 => '-30000' ],
-  [ '12', 'unsigned 16-bit integer', test_uint16 => '60000' ],
-  [ '13', 'signed 32-bit integer',   test_sint32 => '-2000000000' ],
-  [ '14', 'unsigned 32-bit integer', test_uint32 => '4000000000' ],
-  [ '15', 'signed 64-bit integer',   test_sint64 => '-9000000000000000000' ],
-  [ '16', 'unsigned 64-bit integer', test_uint64 => '18446744073709551615' ],
-  [ '17', 'float',                   test_float  => '1.5' ],
-  [ '18', 'double',                  test_double => '1.5' ],
+  [ '09', 'signed 8-bit integer',    test_sint8  => '-100',                 'int'   ],
+  [ '10', 'unsigned 8-bit integer',  test_uint8  => '200',                  'int'   ],
+  [ '11', 'signed 16-bit integer',   test_sint16 => '-30000',               'int'   ],
+  [ '12', 'unsigned 16-bit integer', test_uint16 => '60000',                'int'   ],
+  [ '13', 'signed 32-bit integer',   test_sint32 => '-2000000000',          'int'   ],
+  [ '14', 'unsigned 32-bit integer', test_uint32 => '4000000000',           'int'   ],
+  [ '15', 'signed 64-bit integer',   test_sint64 => '-9223372036854775807', 'int'   ],
+  [ '16', 'unsigned 64-bit integer', test_uint64 => '18446744073709551615', 'int'   ],
+  [ '17', 'float',                   test_float  => '1.5',                  'float' ],
+  [ '18', 'double',                  test_double => '1.5',                  'float' ],
 );
 
 our @CASES = (
@@ -99,18 +109,26 @@ our @CASES = (
     check => 'my $r = test_zero(); $r == 42 ? undef : "test_zero() returned $r"',
   },
   {
+    # test_void_count reads the counter test_void increments; it is only
+    # used in the check, never in the timed code
     name  => '08 no arguments, void return',
-    needs => ['test_void'],
+    needs => [qw( test_void test_void_count )],
     code  => 'test_void();',
-    check => 'test_void(); undef',
+    check => q{
+      my $before = test_void_count();
+      test_void();
+      my $after = test_void_count();
+      $after == $before + 1 ? undef : "test_void call count went from $before to $after (expected one more)";
+    },
   },
   (map {
-    my($num, $label, $f, $arg) = @$_;
+    my($num, $label, $f, $arg, $kind) = @$_;
+    my $same = $kind eq 'int' ? "\"\$r\" eq '$arg'" : "\$r == $arg";
     {
       name  => "$num $label argument and return",
       needs => [$f],
       code  => "my \$result = $f($arg);",
-      check => "my \$r = $f($arg); \$r == $arg ? undef : \"$f($arg) returned \$r\"",
+      check => "my \$r = $f($arg); $same ? undef : \"$f($arg) returned \$r\"",
     };
   } @identity),
   {
@@ -146,33 +164,47 @@ our @CASES = (
     },
   },
   {
+    # the native function returns x * 100 + y, so swapped members are caught
     name  => '23 record passed by pointer',
     needs => [qw( test_point_ptr make_point )],
     setup => 'my $point = make_point(3, 4);',
     code  => 'my $result = test_point_ptr($point);',
-    check => 'my $r = test_point_ptr($point); $r == 7 ? undef : "test_point_ptr({3, 4}) returned $r"',
+    check => 'my $r = test_point_ptr($point); $r == 304 ? undef : "test_point_ptr({3, 4}) returned $r (expected 304)"',
   },
   {
     name  => '24 record passed by value',
     needs => [qw( test_point_val make_point )],
     setup => 'my $point = make_point(3, 4);',
     code  => 'my $result = test_point_val($point);',
-    check => 'my $r = test_point_val($point); $r == 7 ? undef : "test_point_val({3, 4}) returned $r"',
+    check => 'my $r = test_point_val($point); $r == 304 ? undef : "test_point_val({3, 4}) returned $r (expected 304)"',
   },
   {
+    # two records are kept and checked after both calls, so a record that is
+    # reused or aliased between calls is caught
     name  => '25 record returned by value',
     needs => [qw( test_point_ret point_xy )],
     code  => 'my $result = test_point_ret(5, 6);',
     check => q{
-      my($x, $y) = point_xy(test_point_ret(5, 6));
-      ($x == 5 && $y == 6) ? undef : "test_point_ret(5, 6) returned {$x, $y}";
+      my $first  = test_point_ret(5, 6);
+      my $second = test_point_ret(7, 8);
+      my @first  = point_xy($first);
+      my @second = point_xy($second);
+      return undef if "@first" eq "5 6" && "@second" eq "7 8";
+      "test_point_ret(5, 6) then (7, 8) gave {@first} and {@second}";
     },
   },
   {
+    # int64_t values outside the 32-bit range, positive and negative, whose
+    # sum differs from the sum of their 32-bit truncations (which is
+    # 1705032704), so values passed as 32-bit integers are caught
     name  => '26 variadic function',
-    needs => ['test_varargs'],
-    code  => 'my $result = test_varargs(3, 1, 2, 3);',
-    check => 'my $r = test_varargs(3, 1, 2, 3); $r == 6 ? undef : "test_varargs(3, 1, 2, 3) returned $r"',
+    needs => [qw( test_varargs make_varargs )],
+    setup => 'my $values = make_varargs(5000000000, -3000000000, 4000000000);',
+    code  => 'my $result = test_varargs(3, @$values);',
+    check => q{
+      my $r = test_varargs(3, @$values);
+      "$r" eq '6000000000' ? undef : "test_varargs(3, 5000000000, -3000000000, 4000000000) returned $r (expected 6000000000)";
+    },
   },
   {
     # one Perl callback per call; the callback is created once, in setup
