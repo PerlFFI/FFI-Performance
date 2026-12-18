@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include "foo.h"
 
 int
@@ -33,4 +34,76 @@ test5(int size, int *a)
   for(i=0,ret=0; i<size; i++)
     ret += a[i];
   return ret;
+}
+
+/*
+ * Functions for the wider set of signatures in FFI::Performance::Cases.
+ * They are kept trivial so that call overhead dominates, but each result
+ * depends on its inputs so that wrong marshalling is detected.
+ */
+
+static volatile int test_void_calls = 0;
+static int test_opaque_target = 0;
+
+int      test_zero(void)                { return 42; }
+void     test_void(void)                { test_void_calls++; }
+/* not timed: lets the correctness check confirm that test_void was called */
+int      test_void_count(void)          { return test_void_calls; }
+int8_t   test_sint8(int8_t x)           { return x; }
+uint8_t  test_uint8(uint8_t x)          { return x; }
+int16_t  test_sint16(int16_t x)         { return x; }
+uint16_t test_uint16(uint16_t x)        { return x; }
+int32_t  test_sint32(int32_t x)         { return x; }
+uint32_t test_uint32(uint32_t x)        { return x; }
+int64_t  test_sint64(int64_t x)         { return x; }
+uint64_t test_uint64(uint64_t x)        { return x; }
+float    test_float(float x)            { return x; }
+double   test_double(double x)          { return x; }
+double   test_double_pair(double a, double b) { return a + b; }
+
+double
+test_mixed(int8_t a, uint16_t b, int32_t c, int64_t d, float e, double f)
+{
+  return (double)a + (double)b + (double)c + (double)d + (double)e + f;
+}
+
+int
+test_int6(int a, int b, int c, int d, int e, int f)
+{
+  return a + b + c + d + e + f;
+}
+
+void *test_opaque_new(void)   { return &test_opaque_target; }
+void *test_opaque(void *p)    { return p; }
+
+/* order-sensitive, so swapped or misplaced members are detected */
+int32_t test_point_ptr(const test_point_t *p) { return p->x * 100 + p->y; }
+int32_t test_point_val(test_point_t p)        { return p.x * 100 + p.y; }
+
+test_point_t
+test_point_ret(int32_t x, int32_t y)
+{
+  test_point_t p;
+  p.x = x;
+  p.y = y;
+  return p;
+}
+
+int64_t
+test_varargs(int count, ...)
+{
+  va_list ap;
+  int64_t total = 0;
+  int i;
+  va_start(ap, count);
+  for(i = 0; i < count; i++)
+    total += va_arg(ap, int64_t);
+  va_end(ap);
+  return total;
+}
+
+int
+test_callback(test_callback_t cb, int x)
+{
+  return cb(x) + 1;
 }

@@ -8,15 +8,16 @@ use base qw( Exporter );
 # Unmodified Affix release from CPAN (version pinned in inc/My/Affix.pm).
 # Signatures that qualify for Affix's specialized XSUBs use them.
 
-our @EXPORT = qw( test1 test2 test3 test4 test5 );
+our @EXPORT = ( @FFI::Performance::AffixCommon::FUNCTIONS, @FFI::Performance::AffixCommon::HELPERS );
 
 # test4 writes back through its pointers: the benchmark treats losing this
-# as a failure (see case 06 in bin/ffi-performance-benchmark).
+# as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
 BEGIN {
   FFI::Performance::AffixCommon->load('plain');
   FFI::Performance::AffixCommon->bind(__PACKAGE__);
+  FFI::Performance::AffixCommon->install_helpers(__PACKAGE__);
 }
 
 1;
