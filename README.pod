@@ -104,8 +104,10 @@ being reused.
 =item Case 26
 
 A variadic function, with one fixed C<int> and three C<int64_t> values
-outside the 32-bit range, chosen so that values passed as 32-bit integers
-give a different sum.
+outside the 32-bit range, chosen so that their sum differs from the sum of
+their 32-bit truncations.  Passing them as 32-bit integers is undefined
+behavior in C, so the wrong result is not guaranteed, but the exact check is
+very unlikely to pass.
 
 =item Case 27
 

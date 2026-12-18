@@ -195,8 +195,9 @@ our @CASES = (
   },
   {
     # int64_t values outside the 32-bit range, positive and negative, whose
-    # sum differs from the sum of their 32-bit truncations (which is
-    # 1705032704), so values passed as 32-bit integers are caught
+    # sum differs from the sum of their 32-bit truncations (1705032704).
+    # Passing them as 32-bit integers is undefined behavior in C, so the
+    # result is not guaranteed, but it is very unlikely to be exactly right.
     name  => '26 variadic function',
     needs => [qw( test_varargs make_varargs )],
     setup => 'my $values = make_varargs(5000000000, -3000000000, 4000000000);',

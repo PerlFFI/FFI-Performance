@@ -3,7 +3,7 @@ use warnings;
 use Test::More;
 
 plan skip_all => 'Affix not built (run ./Build affix)' unless -d '_affix/plain';
-plan tests => 12;
+plan tests => 11;
 
 require FFI::Performance::Affix;
 FFI::Performance::Affix->import;
@@ -22,13 +22,12 @@ is test4(\3, \4), 9, 'test4(\3,\4) = 9';
 is test5(9, [1,2,3,4,5,6,7,8,9]), 45, "test5(9, [1,2,3,4,5,6,7,8,9]) = 45";
 
 # Affix v1.4.4 ignores the declared VarArgs[SInt64] and passes plain integers
-# to a variadic function as sint32.  make_varargs coerces them to SInt64.
-# If a later Affix release passes them as declared, the second test fails
-# and the coercion in FFI::Performance::AffixCommon can be reconsidered.
+# to a variadic function as sint32, so make_varargs coerces them to SInt64.
+# Uncoerced values are deliberately not tested here: test_varargs reads
+# int64_t with va_arg, so passing sint32 is undefined behavior in C and its
+# result is not portable across ABIs.
 is test_varargs(3, @{ make_varargs(5000000000, -3000000000, 4000000000) }), '6000000000',
   'variadic int64_t values are passed exactly with make_varargs';
-is test_varargs(3, 5000000000, -3000000000, 4000000000), '1705032704',
-  'without coercion Affix passes them as 32-bit integers';
 
 my %dispatch = FFI::Performance::AffixCommon->dispatch;
 # Affix v1.4.4 has specialized XSUBs for these of the benchmark signatures
