@@ -5,8 +5,8 @@ use warnings;
 use FFI::Platypus 2.12;
 use FFI::CheckLib qw( find_lib );
 
-# Shared by FFI::Performance::Platypus (attached xsubs) and
-# FFI::Performance::PlatypusSl (function objects) for every signature in
+# Shared by FFI::Performance::PlatypusAttach (attached xsubs) and
+# FFI::Performance::PlatypusCall (function objects) for every signature in
 # FFI::Performance::Cases.  Both use the same api => 2 FFI::Platypus object,
 # types and record class, so they differ only in how the function is called.
 

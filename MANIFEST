@@ -16,9 +16,9 @@ lib/FFI/Performance/AffixNoFast.pm
 lib/FFI/Performance/Cases.pm
 lib/FFI/Performance/Inline.pm
 lib/FFI/Performance/OO.pm
-lib/FFI/Performance/Platypus.pm
+lib/FFI/Performance/PlatypusAttach.pm
+lib/FFI/Performance/PlatypusCall.pm
 lib/FFI/Performance/PlatypusCommon.pm
-lib/FFI/Performance/PlatypusSl.pm
 lib/FFI/Performance/Raw.pm
 lib/FFI/Performance/XS.pm
 lib/FFI/Performance/XS.xs
@@ -33,8 +33,8 @@ t/impl_affix.t
 t/impl_affix_nofast.t
 t/impl_inline.t
 t/impl_oo.t
-t/impl_platypus.t
-t/impl_platypus_sl.t
+t/impl_platypus_attach.t
+t/impl_platypus_call.t
 t/impl_raw.t
 t/impl_xs.t
 t/lib/FFI/Performance/FakeAliasedRecord.pm

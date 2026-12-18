@@ -1,7 +1,7 @@
 use strict;
 use warnings;
 use Test::More tests => 8;
-use FFI::Performance::PlatypusSl;
+use FFI::Performance::PlatypusCall;
 
 is test1(22), 22, 'test1(22) = 22';
 is test2("hi there"), "hi there", "test2('hi there') = 'hi there'";

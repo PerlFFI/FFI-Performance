@@ -134,9 +134,10 @@ results:
 
 =item *
 
-Platypus and PlatypusSl use one C<< api => 2 >> L<FFI::Platypus> instance and
-the same signatures; they differ only in attaching each function as an
-xsub or calling it through a function object.
+PlatypusAttach and PlatypusCall use one C<< api => 2 >> L<FFI::Platypus>
+instance and the same signatures; they differ only in attaching each
+function as an xsub or calling it through a function object from a Perl
+sub.
 
 =item *
 
@@ -158,7 +159,7 @@ Not every implementation supports every case:
 
 =over 4
 
-=item XS, Platypus, PlatypusSl, Affix, AffixNoFast
+=item XS, PlatypusAttach, PlatypusCall, Affix, AffixNoFast
 
 All cases.
 
