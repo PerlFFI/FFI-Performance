@@ -153,8 +153,11 @@ XSUB for C<test1>.
 
 Of the current benchmark cases, only C<test1> (C<int> to C<int>) qualifies
 for a specialized XSUB, so it is the only case where this module and
-L<FFI::Performance::Affix> run different code.  For the other cases both
-use the general-purpose path, and any difference between them is noise.
+L<FFI::Performance::Affix> use different call paths.  For the other cases,
+both variants use the same general-purpose dispatch implementation, and no
+systematic performance difference is expected.  They are still separate
+builds, though, so compiler optimization, code layout or alignment can
+produce small differences between them even there.
 
 =head1 CAVEATS
 
