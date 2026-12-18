@@ -1,0 +1,76 @@
+use strict;
+use warnings;
+use Test::More;
+use Cwd qw( abs_path );
+use File::Temp qw( tempdir );
+
+# Runs bin/ffi-performance-benchmark against the fake implementations in
+# t/lib, to check how it reports unavailable, unsupported and failed
+# implementations.  It runs in an empty directory, so Affix is never built
+# there.
+
+my $script = abs_path('bin/ffi-performance-benchmark');
+my @inc    = map { '-I' . abs_path($_) } qw( t/lib lib );
+my $empty  = tempdir( CLEANUP => 1 );
+
+sub bench
+{
+  my(@types) = @_;
+  local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @types;
+  local $ENV{FFI_PERFORMANCE_ITERATIONS} = 10;
+  my $pid = open my $fh, '-|';
+  die "fork: $!" unless defined $pid;
+  if($pid == 0)
+  {
+    open STDERR, '>&', \*STDOUT;
+    chdir $empty or die;
+    exec $^X, @inc, $script;
+    die "exec: $!";
+  }
+  my $out = do { local $/; <$fh> };
+  close $fh;
+  ($? >> 8, $out);
+}
+
+subtest 'all good' => sub {
+  my($exit, $out) = bench('FakeGood');
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## 06 writable pointer to integer test/m, 'writable pointer case ran';
+  unlike $out, qr/INCOMPLETE|Unsupported|Not available/, 'nothing to report';
+};
+
+subtest 'optional implementation not built' => sub {
+  my($exit, $out) = bench('FakeGood', 'Affix');
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## Not available ##\n\n  Affix: not built \(run \.\/Build affix\)$/m, 'reported as not available';
+  unlike $out, qr/INCOMPLETE/, 'not a failure';
+};
+
+subtest 'unsupported cases' => sub {
+  my($exit, $out) = bench('FakeGood', 'FakeNoWriteBack');
+  is $exit, 0, 'exit 0';
+  like $out, qr/^  FakeNoWriteBack: 05 array of integer test: no test5$/m, 'missing function reported';
+  like $out, qr/^  FakeNoWriteBack: 06 writable pointer to integer test: no write-back: .* scalars became 3 and 4/m,
+    'missing write-back reported';
+  like $out, qr/^Benchmark: timing 10 iterations of FakeGood, FakeNoWriteBack\.\.\.$/m, 'still timed for the cases it supports';
+  my($writable) = $out =~ /^## 06 writable.*?\n\nBenchmark: [^\n]*/ms;
+  unlike $writable, qr/FakeNoWriteBack/, 'not timed for the writable case';
+  unlike $out, qr/INCOMPLETE/, 'not a failure';
+};
+
+foreach my $case (
+  [ FakeBroken => qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/ ],
+  [ FakeWrong  => qr/01 single integer argument and return: test1\(22\) returned 23/ ],
+  [ FakeCrash  => qr/killed by signal 9 \(SIGKILL\)/ ],
+)
+{
+  my($type, $reason) = @$case;
+  subtest "failure: $type" => sub {
+    my($exit, $out) = bench('FakeGood', $type);
+    is $exit, 2, 'exit 2';
+    like $out, qr/^## FAILED: BENCHMARK INCOMPLETE ##\n\n  $type: $reason$/m, 'failure and reason reported';
+    like $out, qr/^## 01 single integer argument and return ##/m, 'other implementations still ran';
+  };
+}
+
+done_testing;

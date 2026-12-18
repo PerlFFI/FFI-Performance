@@ -28,6 +28,7 @@ MANIFEST			This list of files
 META.json
 META.yml
 README.pod
+t/benchmark.t
 t/impl_affix.t
 t/impl_affix_nofast.t
 t/impl_inline.t
@@ -38,4 +39,10 @@ t/impl_raw.t
 t/impl_sweet.t
 t/impl_sweet_lite2.t
 t/impl_xs.t
+t/lib/FFI/Performance/FakeBroken.pm
+t/lib/FFI/Performance/FakeCrash.pm
+t/lib/FFI/Performance/FakeGood.pm
+t/lib/FFI/Performance/FakeNoWriteBack.pm
+t/lib/FFI/Performance/FakeWrong.pm
+t/my_affix.t
 t/use.t

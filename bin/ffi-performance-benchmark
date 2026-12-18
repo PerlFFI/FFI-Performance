@@ -5,33 +5,109 @@ use warnings;
 use v5.10;
 use FFI::Performance;
 use Benchmark qw( timeit cmpthese timestr );
+use Config;
 use Storable qw( nfreeze thaw );
 
 # Each implementation is loaded and timed in its own child process.  This
 # keeps them from affecting each other, and is required for Affix and
 # AffixNoFast, which are two builds of the same Affix package.
+#
+# Before a case is timed its result is checked.  At the end the run reports:
+#   - optional implementations that are not available, and why
+#   - cases an implementation does not support, and why
+#   - implementations that failed (load error, wrong result, crash); any
+#     failure marks the run INCOMPLETE and makes it exit non-zero
 
 my $iterations = $ENV{FFI_PERFORMANCE_ITERATIONS} || 1024*1024*10;
 
-my @tests = (
-  '01 single integer argument and return',
-  '02 single string argument and return ',
-  '03 many integer arguments            ',
-  '04 pointer to integer test           ',
-  '05 array of integer test             ',
+# FFI_PERFORMANCE_IMPLEMENTATIONS selects implementations (comma or space separated)
+my @types = $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS}
+  ? split(/[\s,]+/, $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS})
+  : sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw SweetLite2 XS OO );
+
+# Implementations that may legitimately be absent.  Each check returns undef
+# if the implementation is available, otherwise the reason it is not.
+my %optional = (
+  Affix       => sub { -d '_affix/plain'  ? undef : 'not built (run ./Build affix)' },
+  AffixNoFast => sub { -d '_affix/nofast' ? undef : 'not built (run ./Build affix)' },
 );
 
-my %results;
-
-foreach my $type (sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw Sweet SweetLite2 XS OO ))
-{
-  next if $type eq 'Sweet';
-  my $results = run_child($type);
-  next unless $results;
-  foreach my $i (keys %$results)
+# name:   benchmark heading
+# needs:  function the implementation must provide
+# code:   timed code (compiled in the implementation's package)
+# check:  code returning an error string, or undef if the result is right
+# unsupported_if_wrong: a wrong result means the implementation does not
+#         support these semantics, rather than that it is broken
+my @cases = (
   {
-    $results{$tests[$i]}->{$type} = $results->{$i};
+    name  => '01 single integer argument and return',
+    needs => 'test1',
+    code  => 'my $result = test1(22);',
+    check => 'my $r = test1(22); $r == 22 ? undef : "test1(22) returned $r"',
+  },
+  {
+    name  => '02 single string argument and return ',
+    needs => 'test2',
+    code  => 'my $result = test2("hello there" x 512);',
+    check => 'my $r = test2("hello there" x 512); $r eq "hello there" x 512 ? undef : "test2 returned the wrong string"',
+  },
+  {
+    name  => '03 many integer arguments            ',
+    needs => 'test3',
+    code  => 'my $result = test3(1,2,3,4,5,6,7,8,9,10);',
+    check => 'my $r = test3(1..10); $r == 55 ? undef : "test3(1..10) returned $r"',
+  },
+  {
+    # historical case: read-only referents, so nothing is written back
+    name  => '04 pointer to integer test           ',
+    needs => 'test4',
+    code  => 'my $result = test4(\1,\2);',
+    check => 'my $r = test4(\1,\2); $r == 5 ? undef : "test4 on read-only 1 and 2 returned $r"',
+  },
+  {
+    name  => '05 array of integer test             ',
+    needs => 'test5',
+    code  => 'my $result = test5(2, [1,2]);',
+    check => 'my $r = test5(2, [1,2]); $r == 3 ? undef : "test5(2, [1,2]) returned $r"',
+  },
+  {
+    # writable in/out pointers: inputs are reset to 3 and 4 every iteration
+    name  => '06 writable pointer to integer test  ',
+    needs => 'test4',
+    code  => 'my($x, $y) = (3, 4); my $result = test4(\$x, \$y);',
+    check => 'my($x, $y) = (3, 4); my $r = test4(\$x, \$y);'
+           . ' ($r == 9 && $x == 4 && $y == 5) ? undef'
+           . ' : "no write-back: test4 on scalars 3 and 4 returned $r, scalars became $x and $y (expected 9, 4 and 5)"',
+    unsupported_if_wrong => 1,
+  },
+);
+
+my %results;       # case name => type => Benchmark
+my %unavailable;   # type => reason
+my %unsupported;   # type => [ "case: reason" ]
+my %failed;        # type => reason
+
+foreach my $type (@types)
+{
+  if($optional{$type} && defined(my $reason = $optional{$type}->()))
+  {
+    $unavailable{$type} = $reason;
+    next;
   }
+
+  my $child = run_child($type);
+  if(defined $child->{failed})
+  {
+    $failed{$type} = $child->{failed};
+    warn "FAILED: $type: $child->{failed}\n";
+    next;
+  }
+
+  foreach my $i (sort keys %{ $child->{results} })
+  {
+    $results{$cases[$i]->{name}}->{$type} = $child->{results}->{$i};
+  }
+  $unsupported{$type} = $child->{unsupported} if @{ $child->{unsupported} };
 }
 
 foreach my $test (sort keys %results)
@@ -54,6 +130,38 @@ foreach my $test (sort keys %results)
   cmpthese($results);
 }
 
+if(%unavailable)
+{
+  say '';
+  say '## Not available ##';
+  say '';
+  say "  $_: $unavailable{$_}" for sort keys %unavailable;
+}
+
+if(%unsupported)
+{
+  say '';
+  say '## Unsupported cases ##';
+  say '';
+  foreach my $type (sort keys %unsupported)
+  {
+    say "  $type: $_" for @{ $unsupported{$type} };
+  }
+}
+
+if(%failed)
+{
+  my @report = (
+    '',
+    '## FAILED: BENCHMARK INCOMPLETE ##',
+    '',
+    map({ "  $_: $failed{$_}" } sort keys %failed),
+  );
+  say for @report;
+  say STDERR for @report;
+  exit 2;
+}
+
 sub run_child
 {
   my($type) = @_;
@@ -64,60 +172,90 @@ sub run_child
   if($pid == 0)
   {
     close $reader;
-    my $results = time_impl($type);
-    print {$writer} nfreeze($results) if $results;
+    my $results = eval { time_impl($type) } // { failed => $@ || 'unknown error' };
+    print {$writer} nfreeze($results);
     close $writer;
     # skip END blocks and global destruction of the FFI libraries in the child
     require POSIX;
-    POSIX::_exit($results ? 0 : 1);
+    POSIX::_exit(0);
   }
 
   close $writer;
   my $frozen = do { local $/; <$reader> };
   close $reader;
   waitpid $pid, 0;
+  my $status = $?;
 
-  return unless $? == 0 && length $frozen;
-  thaw($frozen);
+  if($status & 127)
+  {
+    my $signo = $status & 127;
+    my $name  = (split ' ', $Config{sig_name})[$signo] // '?';
+    return { failed => "killed by signal $signo (SIG$name)" };
+  }
+  if($status >> 8)
+  {
+    return { failed => "child exited with status @{[ $status >> 8 ]}" };
+  }
+  unless(defined $frozen && length $frozen)
+  {
+    return { failed => 'child produced no results' };
+  }
+
+  my $child = eval { thaw($frozen) };
+  return { failed => "unable to read results from child: $@" } unless ref $child eq 'HASH';
+  chomp $child->{failed} if defined $child->{failed};
+  $child;
 }
 
 sub time_impl
 {
   my($type) = @_;
 
-  my(@impl_tests) = eval '# line '. __LINE__ . ' "' . __FILE__ . "\n" . qq{
+  my $package = "test::$type";
+
+  eval qq{
     package
-      test::$type;
-
+      $package;
     use FFI::Performance::$type;
-
-    (
-      sub {
-        my \$result = test1(22);
-      },
-      __PACKAGE__->can('test2') ? sub { my \$result = test2("hello there" x 512) } : undef,
-      sub {
-        my \$result = test3(1,2,3,4,5,6,7,8,9,10);
-      },
-      __PACKAGE__->can('test4') ? sub { my \$result = test4(\\1,\\2) } : undef,
-      __PACKAGE__->can('test5') ? sub { my \$result = test5(2, [1,2]) } : undef,
-    ),
-  };
-  if(my $error = $@)
-  {
-    warn $error;
-    warn "no $type";
-    return;
-  }
+    1;
+  } or die "unable to load FFI::Performance::$type: $@";
 
   # avoid warning.  ignore fatal
   eval q{ Inline->init } if $type eq 'Inline';
 
   my %results;
-  foreach my $i (0..$#impl_tests)
+  my @unsupported;
+
+  foreach my $i (0..$#cases)
   {
-    next unless defined $impl_tests[$i];
-    $results{$i} = timeit($iterations, $impl_tests[$i]);
+    my $case = $cases[$i];
+    (my $name = $case->{name}) =~ s/\s+$//;
+
+    unless($package->can($case->{needs}))
+    {
+      push @unsupported, "$name: no $case->{needs}";
+      next;
+    }
+
+    my($code, $check) = map {
+      my $src = $case->{$_};
+      eval "package\n  $package;\n sub { $src }" or die "unable to compile $name: $@";
+    } qw( code check );
+
+    my $error = eval { $check->() } // $@ || undef;
+    if(defined $error)
+    {
+      chomp $error;
+      if($case->{unsupported_if_wrong})
+      {
+        push @unsupported, "$name: $error";
+        next;
+      }
+      die "$name: $error\n";
+    }
+
+    $results{$i} = timeit($iterations, $code);
   }
-  \%results;
+
+  return { results => \%results, unsupported => \@unsupported };
 }

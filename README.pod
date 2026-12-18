@@ -69,8 +69,49 @@ comparing C<CvXSUBANY> with the native symbol's address.  AffixNoFast refuses
 to load if any binding still uses a specialized XSUB.  See
 L<https://github.com/PerlFFI/FFI-Platypus/issues/423>.
 
-Set C<FFI_PERFORMANCE_ITERATIONS> to override the number of iterations
-(default 10485760).
+=head1 RUNNING THE BENCHMARK
+
+Each implementation is loaded and timed in its own child process.  Before a
+case is timed, its result is checked.  Case 04 passes read-only referents
+(C<\1, \2>), so nothing is written back.  Case 06 passes writable scalars,
+reset to 3 and 4 on every iteration, and requires that both are written back.
+
+At the end the benchmark reports:
+
+=over 4
+
+=item Not available
+
+Optional implementations that are absent, and why: currently Affix and
+AffixNoFast when C<./Build affix> has not been run.
+
+=item Unsupported cases
+
+Cases an implementation cannot run, either because it lacks the function or
+because it does not have the semantics the case needs, such as pointer
+write-back.  These cases are left out of that implementation's timings
+rather than compared against a different workload.
+
+=item FAILED: BENCHMARK INCOMPLETE
+
+Implementations that failed to load, returned a wrong result, crashed or
+were killed by a signal.  Any failure makes the benchmark exit with status 2.
+
+=back
+
+Environment variables:
+
+=over 4
+
+=item C<FFI_PERFORMANCE_ITERATIONS>
+
+The number of iterations per case (default 10485760).
+
+=item C<FFI_PERFORMANCE_IMPLEMENTATIONS>
+
+A comma- or space-separated list of implementations to run (default: all).
+
+=back
 
 =head1 SEE ALSO
 
