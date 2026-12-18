@@ -23,7 +23,7 @@ my $iterations = $ENV{FFI_PERFORMANCE_ITERATIONS} || 1024*1024*10;
 # FFI_PERFORMANCE_IMPLEMENTATIONS selects implementations (comma or space separated)
 my @types = $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS}
   ? split(/[\s,]+/, $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS})
-  : sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw SweetLite2 XS OO );
+  : sort qw( Affix AffixNoFast Inline Platypus PlatypusSl Raw XS OO );
 
 # Implementations that may legitimately be absent.  Each check returns undef
 # if the implementation is available, otherwise the reason it is not.

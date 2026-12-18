@@ -9,7 +9,6 @@ foo/foo.h
 inc/My/Affix.pm
 inc/My/LibFoo.pm
 inc/My/ModuleBuild.pm
-lib/Archive/Libarchive/FFI/SweetLite2.pm
 lib/FFI/Performance.pm
 lib/FFI/Performance/Affix.pm
 lib/FFI/Performance/AffixCommon.pm
@@ -19,8 +18,6 @@ lib/FFI/Performance/OO.pm
 lib/FFI/Performance/Platypus.pm
 lib/FFI/Performance/PlatypusSl.pm
 lib/FFI/Performance/Raw.pm
-lib/FFI/Performance/Sweet.pm
-lib/FFI/Performance/SweetLite2.pm
 lib/FFI/Performance/XS.pm
 lib/FFI/Performance/XS.xs
 LICENSE
@@ -36,8 +33,6 @@ t/impl_oo.t
 t/impl_platypus.t
 t/impl_platypus_sl.t
 t/impl_raw.t
-t/impl_sweet.t
-t/impl_sweet_lite2.t
 t/impl_xs.t
 t/lib/FFI/Performance/FakeBroken.pm
 t/lib/FFI/Performance/FakeCrash.pm
