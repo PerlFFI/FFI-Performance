@@ -34,7 +34,7 @@ t/impl_affix_nofast.t
 t/impl_inline.t
 t/impl_oo.t
 t/impl_platypus.t
-t/impl_platypus_sl.pl
+t/impl_platypus_sl.t
 t/impl_raw.t
 t/impl_sweet.t
 t/impl_sweet_lite2.t
