@@ -50,7 +50,7 @@ subtest 'unsupported cases' => sub {
   my($exit, $out) = bench('FakeGood', 'FakeNoWriteBack');
   is $exit, 0, 'exit 0';
   like $out, qr/^  FakeNoWriteBack: 05 array of integer test: no test5$/m, 'missing function reported';
-  like $out, qr/^  FakeNoWriteBack: 06 writable pointer to integer test: no write-back: .* scalars became 3 and 4/m,
+  like $out, qr/^  FakeNoWriteBack: 06 writable pointer to integer test: no write-back: test4 on scalars 3 and 4 returned 9 and left them unchanged$/m,
     'missing write-back reported';
   like $out, qr/^Benchmark: timing 10 iterations of FakeGood, FakeNoWriteBack\.\.\.$/m, 'still timed for the cases it supports';
   my($writable) = $out =~ /^## 06 writable.*?\n\nBenchmark: [^\n]*/ms;
@@ -62,6 +62,10 @@ foreach my $case (
   [ FakeBroken => qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/ ],
   [ FakeWrong  => qr/01 single integer argument and return: test1\(22\) returned 23/ ],
   [ FakeCrash  => qr/killed by signal 9 \(SIGKILL\)/ ],
+  [ FakeLostWriteBack        => qr/06 writable pointer to integer test: no write-back: .*, but WRITEBACK is declared/ ],
+  [ FakePartialWriteBack     => qr/06 writable pointer to integer test: wrong result: .* returned 9, scalars became 4 and 4 \(expected 9, 4 and 5\)/ ],
+  [ FakeWriteBackWrongReturn => qr/06 writable pointer to integer test: wrong result: .* returned 10, scalars became 4 and 5 \(expected 9, 4 and 5\)/ ],
+  [ FakeWriteBackDies        => qr/06 writable pointer to integer test: died: FakeWriteBackDies: cannot write back/ ],
 )
 {
   my($type, $reason) = @$case;

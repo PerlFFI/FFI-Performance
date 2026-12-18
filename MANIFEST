@@ -42,7 +42,11 @@ t/impl_xs.t
 t/lib/FFI/Performance/FakeBroken.pm
 t/lib/FFI/Performance/FakeCrash.pm
 t/lib/FFI/Performance/FakeGood.pm
+t/lib/FFI/Performance/FakeLostWriteBack.pm
 t/lib/FFI/Performance/FakeNoWriteBack.pm
+t/lib/FFI/Performance/FakePartialWriteBack.pm
+t/lib/FFI/Performance/FakeWriteBackDies.pm
+t/lib/FFI/Performance/FakeWriteBackWrongReturn.pm
 t/lib/FFI/Performance/FakeWrong.pm
 t/my_affix.t
 t/use.t

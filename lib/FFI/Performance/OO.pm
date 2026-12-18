@@ -7,6 +7,10 @@ use base qw( Exporter );
 
 our @EXPORT = qw( test1 test2 test3 test4 test5 );
 
+# test4 writes back through its pointers: the benchmark treats losing this
+# as a failure (see case 06 in bin/ffi-performance-benchmark).
+our $WRITEBACK = 1;
+
 my $object = FFI::Performance::XS->new;
 
 sub test1 { $object->test1_oo(@_) }

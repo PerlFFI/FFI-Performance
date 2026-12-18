@@ -75,6 +75,11 @@ Each implementation is loaded and timed in its own child process.  Before a
 case is timed, its result is checked.  Case 04 passes read-only referents
 (C<\1, \2>), so nothing is written back.  Case 06 passes writable scalars,
 reset to 3 and 4 on every iteration, and requires that both are written back.
+Only a correct return with both scalars left unchanged counts as unsupported
+write-back.  A wrong return, a partial or wrong write-back, or an exception
+is a failure.  Implementations that support write-back declare it with
+C<our $WRITEBACK = 1> in their module, and for them a complete loss of
+write-back is also a failure.
 
 At the end the benchmark reports:
 
@@ -88,8 +93,8 @@ AffixNoFast when C<./Build affix> has not been run.
 =item Unsupported cases
 
 Cases an implementation cannot run, either because it lacks the function or
-because it does not have the semantics the case needs, such as pointer
-write-back.  These cases are left out of that implementation's timings
+because it does not have the semantics the case needs and does not declare
+them, such as pointer write-back.  These cases are left out of that implementation's timings
 rather than compared against a different workload.
 
 =item FAILED: BENCHMARK INCOMPLETE
