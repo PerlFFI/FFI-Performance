@@ -1,4 +1,4 @@
-package FFI::Performance::PlatypusSl;
+package FFI::Performance::PlatypusCall;
 
 use strict;
 use warnings;
@@ -7,7 +7,7 @@ use base qw( Exporter );
 
 # FFI::Platypus with every function called through a function object from a
 # Perl sub, instead of attached as an xsub (compare
-# FFI::Performance::Platypus, which uses the same signatures).
+# FFI::Performance::PlatypusAttach, which uses the same signatures).
 
 our @EXPORT = (
   @FFI::Performance::PlatypusCommon::FUNCTIONS,

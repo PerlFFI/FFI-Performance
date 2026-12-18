@@ -20,17 +20,17 @@ my @variadic  = qw( 26 );
 my @callback  = qw( 27 );
 
 my %expected = (
-  XS          => [ @all ],
-  Platypus    => [ @all ],
-  PlatypusSl  => [ @all ],
-  Affix       => [ @all ],
-  AffixNoFast => [ @all ],
+  XS             => [ @all ],
+  PlatypusAttach => [ @all ],
+  PlatypusCall   => [ @all ],
+  Affix          => [ @all ],
+  AffixNoFast    => [ @all ],
   # methods on the XS object: only the original cases
-  OO          => [ @original ],
+  OO             => [ @original ],
   # Inline's automatic wrappers: scalars and opaque pointers
-  Inline      => [ qw( 01 02 03 ), @scalar, @opaque ],
+  Inline         => [ qw( 01 02 03 ), @scalar, @opaque ],
   # FFI::Raw: no pointers to scalars, arrays, records or variadic functions
-  Raw         => [ qw( 01 02 03 ), @scalar, @opaque, @callback ],
+  Raw            => [ qw( 01 02 03 ), @scalar, @opaque, @callback ],
 );
 
 # With 32-bit Perl integers, XS and Inline cannot represent int64_t and
@@ -47,8 +47,8 @@ if($ivsize < 8)
 }
 
 my %optional = (
-  Affix       => '_affix/plain',
-  AffixNoFast => '_affix/nofast',
+  Affix          => '_affix/plain',
+  AffixNoFast    => '_affix/nofast',
 );
 
 foreach my $type (sort keys %expected)
