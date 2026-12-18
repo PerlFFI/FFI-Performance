@@ -8,6 +8,7 @@ FFI::Performance - Benchmarks and tests for Perl + FFI + Performance
 
  perl Build.PL
  ./Build
+ ./Build affix    # optional: Affix and AffixNoFast
  perl -Mblib bin/ffi-performance-benchmark
 
 =head1 DESCRIPTION
@@ -40,6 +41,82 @@ https://docs.google.com/presentation/d/1zUT91W5qDq8eoDYWNpfn-DQABcLCyl_M-xbz5obA
 This was apparently the scariest part of my talk:
 
 https://twitter.com/mikegrb/status/531186796450033664/photo/1
+
+=head1 AFFIX
+
+C<./Build affix> downloads L<Affix> v1.4.4 from CPAN, checks its SHA-256,
+and builds two copies under F<_affix/>:
+
+=over 4
+
+=item Affix
+
+The unmodified release.  Simple scalar signatures (such as C<int -E<gt> int>)
+use Affix's specialized XSUBs, which call the native function directly.
+
+=item AffixNoFast
+
+The same release with F<affix/Affix-v1.4.4-no-fast-xsub.patch> applied.  The
+patch disables specialized XSUB selection, so every call goes through the
+general-purpose infix dispatch path.
+
+=back
+
+Both copies provide the package C<Affix>, so they cannot be loaded in the same
+process.  The benchmark therefore times each implementation in its own child
+process.  When each binding is created, its dispatch path is checked by
+comparing C<CvXSUBANY> with the native symbol's address.  AffixNoFast refuses
+to load if any binding still uses a specialized XSUB.  See
+L<https://github.com/PerlFFI/FFI-Platypus/issues/423>.
+
+=head1 RUNNING THE BENCHMARK
+
+Each implementation is loaded and timed in its own child process.  Before a
+case is timed, its result is checked.  Case 04 passes read-only referents
+(C<\1, \2>), so nothing is written back.  Case 06 passes writable scalars,
+reset to 3 and 4 on every iteration, and requires that both are written back.
+Only a correct return with both scalars left unchanged counts as unsupported
+write-back.  A wrong return, a partial or wrong write-back, or an exception
+is a failure.  Implementations that support write-back declare it with
+C<our $WRITEBACK = 1> in their module, and for them a complete loss of
+write-back is also a failure.
+
+At the end the benchmark reports:
+
+=over 4
+
+=item Not available
+
+Optional implementations that are absent, and why: currently Affix and
+AffixNoFast when C<./Build affix> has not been run.
+
+=item Unsupported cases
+
+Cases an implementation cannot run, either because it lacks the function or
+because it does not have the semantics the case needs and does not declare
+them, such as pointer write-back.  These cases are left out of that implementation's timings
+rather than compared against a different workload.
+
+=item FAILED: BENCHMARK INCOMPLETE
+
+Implementations that failed to load, returned a wrong result, crashed or
+were killed by a signal.  Any failure makes the benchmark exit with status 2.
+
+=back
+
+Environment variables:
+
+=over 4
+
+=item C<FFI_PERFORMANCE_ITERATIONS>
+
+The number of iterations per case (default 10485760).
+
+=item C<FFI_PERFORMANCE_IMPLEMENTATIONS>
+
+A comma- or space-separated list of implementations to run (default: all).
+
+=back
 
 =head1 SEE ALSO
 

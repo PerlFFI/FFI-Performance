@@ -3,7 +3,6 @@ language: perl
 install:
   - cpanm -n FFI::Raw
   - cpanm -n FFI::Util
-  #- cpanm -n https://dist.wdlabs.com/ffi/FFI-Sweet-0.001.tar.gz
   - cpanm -n Inline::C
   - cpanm -n File::chdir
   - cpanm -n FFI::Platypus

@@ -101,7 +101,7 @@ test4(i1,i2)
     if(ptr1 != NULL && !SvREADONLY(sv1))
         sv_setiv(sv1, *ptr1);
     if(ptr2 != NULL && !SvREADONLY(sv2))
-        sv_setiv(sv2, *ptr1);
+        sv_setiv(sv2, *ptr2);
   OUTPUT:
     RETVAL
 
@@ -135,7 +135,7 @@ test4_oo(self,i1,i2)
     if(ptr1 != NULL && !SvREADONLY(sv1))
         sv_setiv(sv1, *ptr1);
     if(ptr2 != NULL && !SvREADONLY(sv2))
-        sv_setiv(sv2, *ptr1);
+        sv_setiv(sv2, *ptr2);
   OUTPUT:
     RETVAL
 

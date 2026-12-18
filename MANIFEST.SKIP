@@ -85,3 +85,4 @@
 \.a$
 lib/FFI/Performance/XS\.c$
 ^_Inline
+^_affix
