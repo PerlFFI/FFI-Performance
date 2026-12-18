@@ -69,6 +69,81 @@ comparing C<CvXSUBANY> with the native symbol's address.  AffixNoFast refuses
 to load if any binding still uses a specialized XSUB.  See
 L<https://github.com/PerlFFI/FFI-Platypus/issues/423>.
 
+=head1 CASES
+
+The cases are defined in L<FFI::Performance::Cases>, and the native
+functions they call are in F<foo/foo.c>.  They follow the signature types
+listed in L<https://github.com/PerlFFI/FFI-Platypus/issues/423>:
+
+=over 4
+
+=item Cases 01-06
+
+The original cases: an int, a string, ten ints (the last four are passed on
+the stack on x86-64), int pointers with read-only (04) and writable (06)
+referents, and an int array.
+
+=item Cases 07-21
+
+Scalars: no arguments with an int (07) or void (08) return, signed and
+unsigned integers of 8, 16, 32 and 64 bits (09-16), float (17), double (18),
+two doubles (19), mixed scalar types (20), and six ints, which all fit in
+registers (21).
+
+=item Case 22
+
+An opaque pointer, passed and returned.
+
+=item Cases 23-25
+
+A record of two C<int32_t> passed by pointer, passed by value and returned by
+value.
+
+=item Case 26
+
+A variadic function, with one fixed C<int> and three C<int64_t> values.
+
+=item Case 27
+
+A native function that calls a Perl callback once per call.
+
+=back
+
+Each implementation uses its natural Perl representation of records,
+callbacks and opaque pointers: hash references for XS and Affix,
+L<FFI::Platypus::Record> objects for Platypus, FFI::Raw::Callback objects for
+Raw, and so on.  They are created once, outside the timed code, so the cost
+of creating them is not measured; the cost of converting them on each call
+is.
+
+Not every implementation supports every case:
+
+=over 4
+
+=item XS, Platypus, PlatypusSl, Affix, AffixNoFast
+
+All cases.
+
+=item Inline
+
+Cases 01-03 and 07-22: the signatures that Inline can wrap automatically.
+Records, variadic functions and callbacks would need hand-written glue,
+which is what XS already measures.
+
+=item Raw
+
+Cases 01-03, 07-22 and 27.  FFI::Raw has no support for records or variadic
+functions, and the original pointer cases were never written for it.
+
+=item OO
+
+Cases 01-06 only.  OO measures calling the XS functions as methods.
+
+=back
+
+F<t/cases.t> checks this support matrix, so an implementation that stops
+supporting a case, or starts failing one, is caught.
+
 =head1 RUNNING THE BENCHMARK
 
 Each implementation is loaded and timed in its own child process.  Before a
@@ -94,8 +169,8 @@ AffixNoFast when C<./Build affix> has not been run.
 
 Cases an implementation cannot run, either because it lacks the function or
 because it does not have the semantics the case needs and does not declare
-them, such as pointer write-back.  These cases are left out of that implementation's timings
-rather than compared against a different workload.
+them, such as pointer write-back.  These cases are left out of that
+implementation's timings rather than compared against a different workload.
 
 =item FAILED: BENCHMARK INCOMPLETE
 
@@ -115,6 +190,11 @@ The number of iterations per case (default 10485760).
 =item C<FFI_PERFORMANCE_IMPLEMENTATIONS>
 
 A comma- or space-separated list of implementations to run (default: all).
+
+=item C<FFI_PERFORMANCE_CASES>
+
+A comma- or space-separated list of case numbers or ranges to run, for
+example C<01,20-27> (default: all).
 
 =back
 

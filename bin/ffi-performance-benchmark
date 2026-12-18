@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use v5.10;
 use FFI::Performance;
+use FFI::Performance::Cases;
 use Benchmark qw( timeit cmpthese timestr );
 use Config;
 use Storable qw( nfreeze thaw );
@@ -32,65 +33,20 @@ my %optional = (
   AffixNoFast => sub { -d '_affix/nofast' ? undef : 'not built (run ./Build affix)' },
 );
 
-# name:   benchmark heading
-# needs:  function the implementation must provide
-# code:   timed code (compiled in the implementation's package)
-# check:  code returning undef if the result is right, an error string if it
-#         is wrong, or { unsupported => $reason } if the implementation
-#         lacks the semantics the case needs.  A check that dies is a failure.
-# capability: name of the package variable (e.g. $FFI::Performance::XS::WRITEBACK)
-#         by which an implementation declares that it has those semantics.
-#         For an implementation that declares it, an unsupported result or a
-#         missing function is a failure (a regression), not an unsupported case.
-my @cases = (
+# The cases are in FFI::Performance::Cases.  FFI_PERFORMANCE_CASES selects
+# cases by number (comma or space separated, ranges allowed: 01,20-27).
+my @cases = @FFI::Performance::Cases::CASES;
+if(my $want = $ENV{FFI_PERFORMANCE_CASES})
+{
+  my %want;
+  foreach my $item (split /[\s,]+/, $want)
   {
-    name  => '01 single integer argument and return',
-    needs => 'test1',
-    code  => 'my $result = test1(22);',
-    check => 'my $r = test1(22); $r == 22 ? undef : "test1(22) returned $r"',
-  },
-  {
-    name  => '02 single string argument and return ',
-    needs => 'test2',
-    code  => 'my $result = test2("hello there" x 512);',
-    check => 'my $r = test2("hello there" x 512); $r eq "hello there" x 512 ? undef : "test2 returned the wrong string"',
-  },
-  {
-    name  => '03 many integer arguments            ',
-    needs => 'test3',
-    code  => 'my $result = test3(1,2,3,4,5,6,7,8,9,10);',
-    check => 'my $r = test3(1..10); $r == 55 ? undef : "test3(1..10) returned $r"',
-  },
-  {
-    # historical case: read-only referents, so nothing is written back
-    name  => '04 pointer to integer test           ',
-    needs => 'test4',
-    code  => 'my $result = test4(\1,\2);',
-    check => 'my $r = test4(\1,\2); $r == 5 ? undef : "test4 on read-only 1 and 2 returned $r"',
-  },
-  {
-    name  => '05 array of integer test             ',
-    needs => 'test5',
-    code  => 'my $result = test5(2, [1,2]);',
-    check => 'my $r = test5(2, [1,2]); $r == 3 ? undef : "test5(2, [1,2]) returned $r"',
-  },
-  {
-    # writable in/out pointers: inputs are reset to 3 and 4 every iteration
-    name  => '06 writable pointer to integer test  ',
-    needs => 'test4',
-    code  => 'my($x, $y) = (3, 4); my $result = test4(\$x, \$y);',
-    check => q{
-      my($x, $y) = (3, 4);
-      my $r = test4(\$x, \$y);
-      return undef if $r == 9 && $x == 4 && $y == 5;
-      # right return and both scalars untouched: no write-back at all
-      return { unsupported => 'no write-back: test4 on scalars 3 and 4 returned 9 and left them unchanged' }
-        if $r == 9 && $x == 3 && $y == 4;
-      "wrong result: test4 on scalars 3 and 4 returned $r, scalars became $x and $y (expected 9, 4 and 5)";
-    },
-    capability => 'WRITEBACK',
-  },
-);
+    my($from, $to) = $item =~ /^(\d+)(?:-(\d+))?$/ or die "bad FFI_PERFORMANCE_CASES item: $item\n";
+    $want{$_ + 0} = 1 for $from .. ($to // $from);
+  }
+  @cases = grep { my($n) = $_->{name} =~ /^(\d+)/; $want{$n + 0} } @cases;
+  die "FFI_PERFORMANCE_CASES selects no cases\n" unless @cases;
+}
 
 my %results;       # case name => type => Benchmark
 my %unavailable;   # type => reason
@@ -221,17 +177,7 @@ sub time_impl
 {
   my($type) = @_;
 
-  my $package = "test::$type";
-
-  eval qq{
-    package
-      $package;
-    use FFI::Performance::$type;
-    1;
-  } or die "unable to load FFI::Performance::$type: $@";
-
-  # avoid warning.  ignore fatal
-  eval q{ Inline->init } if $type eq 'Inline';
+  my $package = FFI::Performance::Cases->load($type);
 
   my %results;
   my @unsupported;
@@ -239,43 +185,13 @@ sub time_impl
   foreach my $i (0..$#cases)
   {
     my $case = $cases[$i];
-    (my $name = $case->{name}) =~ s/\s+$//;
-
-    my $declared = $case->{capability} && do {
-      no strict 'refs';
-      ${"FFI::Performance::${type}::$case->{capability}"};
-    };
-
-    unless($package->can($case->{needs}))
+    my $prepared = FFI::Performance::Cases->prepare($type, $package, $case);
+    if(defined $prepared->{unsupported})
     {
-      die "$name: no $case->{needs}, but $case->{capability} is declared\n" if $declared;
-      push @unsupported, "$name: no $case->{needs}";
+      push @unsupported, "$case->{name}: $prepared->{unsupported}";
       next;
     }
-
-    my($code, $check) = map {
-      my $src = $case->{$_};
-      eval "package\n  $package;\n sub { $src }" or die "unable to compile $name: $@";
-    } qw( code check );
-
-    my $outcome;
-    unless(eval { $outcome = $check->(); 1 })
-    {
-      my $error = $@ || 'unknown error';
-      chomp $error;
-      die "$name: died: $error\n";
-    }
-
-    if(ref $outcome eq 'HASH')
-    {
-      die "$name: $outcome->{unsupported}, but $case->{capability} is declared\n" if $declared;
-      push @unsupported, "$name: $outcome->{unsupported}";
-      next;
-    }
-
-    die "$name: $outcome\n" if defined $outcome;
-
-    $results{$i} = timeit($iterations, $code);
+    $results{$i} = timeit($iterations, $prepared->{code});
   }
 
   return { results => \%results, unsupported => \@unsupported };

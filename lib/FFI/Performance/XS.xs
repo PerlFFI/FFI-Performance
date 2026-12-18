@@ -3,6 +3,51 @@
 #include "perl.h"
 #include "XSUB.h"
 
+/* Records are passed to and from Perl as hash references with keys x and y. */
+
+static void
+xs_hv_to_point(pTHX_ SV *ref, test_point_t *p)
+{
+  HV *hv;
+  SV **sv;
+  if(!SvROK(ref) || SvTYPE(SvRV(ref)) != SVt_PVHV)
+    croak("expected a hash reference");
+  hv = (HV*) SvRV(ref);
+  sv = hv_fetchs(hv, "x", 0);
+  p->x = sv ? (int32_t) SvIV(*sv) : 0;
+  sv = hv_fetchs(hv, "y", 0);
+  p->y = sv ? (int32_t) SvIV(*sv) : 0;
+}
+
+/*
+ * Callbacks: a hand-written binding typically keeps the Perl code reference
+ * in a static and passes a C trampoline that calls it.  Not reentrant or
+ * thread safe, which is fine for this benchmark.
+ */
+
+static SV *xs_callback_sv = NULL;
+
+static int
+xs_callback_trampoline(int value)
+{
+  dTHX;
+  dSP;
+  int count;
+  int ret;
+  ENTER;
+  SAVETMPS;
+  PUSHMARK(SP);
+  mXPUSHi(value);
+  PUTBACK;
+  count = call_sv(xs_callback_sv, G_SCALAR);
+  SPAGAIN;
+  ret = count == 1 ? (int) POPi : 0;
+  PUTBACK;
+  FREETMPS;
+  LEAVE;
+  return ret;
+}
+
 MODULE = FFI::Performance::XS   PACKAGE = FFI::Performance::XS
 
 int
@@ -216,5 +261,217 @@ test5_oo(self,length, array)
       }
       Safefree(intarray);
     }
+  OUTPUT:
+    RETVAL
+
+
+int
+test_zero()
+
+
+void
+test_void()
+
+
+IV
+test_sint8(x)
+    IV x
+  CODE:
+    RETVAL = test_sint8((int8_t) x);
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_uint8(x)
+    UV x
+  CODE:
+    RETVAL = test_uint8((uint8_t) x);
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_sint16(x)
+    IV x
+  CODE:
+    RETVAL = test_sint16((int16_t) x);
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_uint16(x)
+    UV x
+  CODE:
+    RETVAL = test_uint16((uint16_t) x);
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_sint32(x)
+    IV x
+  CODE:
+    RETVAL = test_sint32((int32_t) x);
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_uint32(x)
+    UV x
+  CODE:
+    RETVAL = test_uint32((uint32_t) x);
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_sint64(x)
+    IV x
+  CODE:
+    RETVAL = test_sint64((int64_t) x);
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_uint64(x)
+    UV x
+  CODE:
+    RETVAL = test_uint64((uint64_t) x);
+  OUTPUT:
+    RETVAL
+
+
+NV
+test_float(x)
+    NV x
+  CODE:
+    RETVAL = test_float((float) x);
+  OUTPUT:
+    RETVAL
+
+
+NV
+test_double(x)
+    NV x
+
+
+NV
+test_double_pair(a, b)
+    NV a
+    NV b
+
+
+NV
+test_mixed(a, b, c, d, e, f)
+    IV a
+    UV b
+    IV c
+    IV d
+    NV e
+    NV f
+  CODE:
+    RETVAL = test_mixed((int8_t) a, (uint16_t) b, (int32_t) c, (int64_t) d, (float) e, (double) f);
+  OUTPUT:
+    RETVAL
+
+
+int
+test_int6(a, b, c, d, e, f)
+    int a
+    int b
+    int c
+    int d
+    int e
+    int f
+
+
+IV
+test_opaque_new()
+  CODE:
+    RETVAL = PTR2IV(test_opaque_new());
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_opaque(p)
+    IV p
+  CODE:
+    RETVAL = PTR2IV(test_opaque(INT2PTR(void *, p)));
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_point_ptr(ref)
+    SV *ref
+  PREINIT:
+    test_point_t p;
+  CODE:
+    xs_hv_to_point(aTHX_ ref, &p);
+    RETVAL = test_point_ptr(&p);
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_point_val(ref)
+    SV *ref
+  PREINIT:
+    test_point_t p;
+  CODE:
+    xs_hv_to_point(aTHX_ ref, &p);
+    RETVAL = test_point_val(p);
+  OUTPUT:
+    RETVAL
+
+
+SV *
+test_point_ret(x, y)
+    IV x
+    IV y
+  PREINIT:
+    test_point_t p;
+    HV *hv;
+  CODE:
+    p = test_point_ret((int32_t) x, (int32_t) y);
+    hv = newHV();
+    hv_stores(hv, "x", newSViv(p.x));
+    hv_stores(hv, "y", newSViv(p.y));
+    RETVAL = newRV_noinc((SV*) hv);
+  OUTPUT:
+    RETVAL
+
+
+IV
+test_varargs(count, ...)
+    int count
+  CODE:
+    /* a C variadic call needs its arity at compile time */
+    if(items - 1 != count)
+      croak("test_varargs: count is %d but %d values given", count, (int) items - 1);
+    switch(count)
+    {
+      case 0: RETVAL = test_varargs(0); break;
+      case 1: RETVAL = test_varargs(1, (int64_t) SvIV(ST(1))); break;
+      case 2: RETVAL = test_varargs(2, (int64_t) SvIV(ST(1)), (int64_t) SvIV(ST(2))); break;
+      case 3: RETVAL = test_varargs(3, (int64_t) SvIV(ST(1)), (int64_t) SvIV(ST(2)), (int64_t) SvIV(ST(3))); break;
+      default: croak("test_varargs: at most 3 values are supported");
+    }
+  OUTPUT:
+    RETVAL
+
+
+int
+test_callback(cb, x)
+    SV *cb
+    int x
+  CODE:
+    xs_callback_sv = cb;
+    RETVAL = test_callback(xs_callback_trampoline, x);
   OUTPUT:
     RETVAL

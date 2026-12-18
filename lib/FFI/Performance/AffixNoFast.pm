@@ -8,15 +8,16 @@ use base qw( Exporter );
 # Same Affix release, patched (affix/Affix-v1.4.4-no-fast-xsub.patch) so that
 # every binding goes through the general-purpose infix dispatch path.
 
-our @EXPORT = qw( test1 test2 test3 test4 test5 );
+our @EXPORT = ( @FFI::Performance::AffixCommon::FUNCTIONS, @FFI::Performance::AffixCommon::HELPERS );
 
 # test4 writes back through its pointers: the benchmark treats losing this
-# as a failure (see case 06 in bin/ffi-performance-benchmark).
+# as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
 BEGIN {
   FFI::Performance::AffixCommon->load('nofast');
   FFI::Performance::AffixCommon->bind(__PACKAGE__);
+  FFI::Performance::AffixCommon->install_helpers(__PACKAGE__);
 
   my @fast = grep { $FFI::Performance::AffixCommon::DISPATCH{$_} eq 'fast' }
              sort keys %FFI::Performance::AffixCommon::DISPATCH;
@@ -151,13 +152,32 @@ XSUB for C<test1>.
 
 =head1 WHICH CASES ARE AFFECTED
 
-Of the current benchmark cases, only C<test1> (C<int> to C<int>) qualifies
-for a specialized XSUB, so it is the only case where this module and
-L<FFI::Performance::Affix> use different call paths.  For the other cases,
-both variants use the same general-purpose dispatch implementation, and no
-systematic performance difference is expected.  They are still separate
-builds, though, so compiler optimization, code layout or alignment can
-produce small differences between them even there.
+Of the benchmark cases in L<FFI::Performance::Cases>, these use a
+specialized XSUB in the unpatched release, so they are the cases where this
+module and L<FFI::Performance::Affix> use different call paths:
+
+=over 4
+
+=item 01 single integer argument and return (C<int>)
+
+=item 13 signed 32-bit integer argument and return
+
+=item 14 unsigned 32-bit integer argument and return
+
+=item 17 float argument and return
+
+=item 18 double argument and return
+
+=item 19 two double arguments
+
+=back
+
+F<t/impl_affix.t> checks that the unpatched release uses a specialized XSUB
+for exactly these.  For the other cases, both variants use the same
+general-purpose dispatch implementation, and no systematic performance
+difference is expected.  They are still separate builds, though, so compiler
+optimization, code layout or alignment can produce small differences between
+them even there.
 
 =head1 CAVEATS
 

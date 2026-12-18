@@ -47,13 +47,40 @@ sub bind
   my $Int     = Affix::Int();
   my $String  = Affix::String();
   my $IntPtr  = Affix::Pointer([$Int]);
+  my $Double  = Affix::Double();
+  my $Opaque  = Affix::Pointer([Affix::Void()]);
+  my $Point   = Affix::Struct([ x => Affix::SInt32(), y => Affix::SInt32() ]);
 
   my %sig = (
-    test1 => [ [ $Int ]               => $Int    ],
-    test2 => [ [ $String ]            => $String ],
-    test3 => [ [ ($Int) x 10 ]        => $Int    ],
-    test4 => [ [ $IntPtr, $IntPtr ]   => $Int    ],
-    test5 => [ [ $Int, $IntPtr ]      => $Int    ],
+    test1            => [ [ $Int ]                   => $Int    ],
+    test2            => [ [ $String ]                => $String ],
+    test3            => [ [ ($Int) x 10 ]            => $Int    ],
+    test4            => [ [ $IntPtr, $IntPtr ]       => $Int    ],
+    test5            => [ [ $Int, $IntPtr ]          => $Int    ],
+    test_zero        => [ []                         => $Int    ],
+    test_void        => [ []                         => Affix::Void()   ],
+    test_sint8       => [ [ Affix::SInt8() ]         => Affix::SInt8()  ],
+    test_uint8       => [ [ Affix::UInt8() ]         => Affix::UInt8()  ],
+    test_sint16      => [ [ Affix::SInt16() ]        => Affix::SInt16() ],
+    test_uint16      => [ [ Affix::UInt16() ]        => Affix::UInt16() ],
+    test_sint32      => [ [ Affix::SInt32() ]        => Affix::SInt32() ],
+    test_uint32      => [ [ Affix::UInt32() ]        => Affix::UInt32() ],
+    test_sint64      => [ [ Affix::SInt64() ]        => Affix::SInt64() ],
+    test_uint64      => [ [ Affix::UInt64() ]        => Affix::UInt64() ],
+    test_float       => [ [ Affix::Float() ]         => Affix::Float()  ],
+    test_double      => [ [ $Double ]                => $Double ],
+    test_double_pair => [ [ $Double, $Double ]       => $Double ],
+    test_mixed       => [ [ Affix::SInt8(), Affix::UInt16(), Affix::SInt32(), Affix::SInt64(),
+                            Affix::Float(), $Double ] => $Double ],
+    test_int6        => [ [ ($Int) x 6 ]             => $Int    ],
+    test_opaque_new  => [ []                         => $Opaque ],
+    test_opaque      => [ [ $Opaque ]                => $Opaque ],
+    test_point_ptr   => [ [ Affix::Pointer([$Point]) ] => Affix::SInt32() ],
+    test_point_val   => [ [ $Point ]                 => Affix::SInt32() ],
+    test_point_ret   => [ [ Affix::SInt32(), Affix::SInt32() ] => $Point ],
+    # variadic: one fixed int, then sint64 values
+    test_varargs     => [ [ $Int, Affix::VarArgs([Affix::SInt64()]) ] => Affix::SInt64() ],
+    test_callback    => [ [ Affix::Callback([ [$Int] => $Int ]), $Int ] => $Int ],
   );
 
   require FFI::Platypus;
@@ -71,5 +98,33 @@ sub bind
 }
 
 sub dispatch { %DISPATCH }
+
+our @FUNCTIONS = qw(
+  test1 test2 test3 test4 test5
+  test_zero test_void
+  test_sint8 test_uint8 test_sint16 test_uint16
+  test_sint32 test_uint32 test_sint64 test_uint64
+  test_float test_double test_double_pair test_mixed test_int6
+  test_opaque_new test_opaque
+  test_point_ptr test_point_val test_point_ret
+  test_varargs test_callback
+);
+
+our @HELPERS = qw( make_point point_xy make_callback opaque_address );
+
+# Helpers used by FFI::Performance::Cases outside the timed code.  Records
+# are hash references; callbacks are plain code references, which Affix
+# wraps on each call; opaque pointers are Affix pointer objects.
+sub make_point     { +{ x => $_[0], y => $_[1] } }
+sub point_xy       { @{ $_[0] }{qw( x y )} }
+sub make_callback  { $_[0] }
+sub opaque_address { Affix::address($_[0]) }
+
+sub install_helpers
+{
+  my($class, $pkg) = @_;
+  no strict 'refs';
+  *{"${pkg}::$_"} = \&{$_} for @HELPERS;
+}
 
 1;

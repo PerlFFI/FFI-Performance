@@ -13,9 +13,11 @@ lib/FFI/Performance.pm
 lib/FFI/Performance/Affix.pm
 lib/FFI/Performance/AffixCommon.pm
 lib/FFI/Performance/AffixNoFast.pm
+lib/FFI/Performance/Cases.pm
 lib/FFI/Performance/Inline.pm
 lib/FFI/Performance/OO.pm
 lib/FFI/Performance/Platypus.pm
+lib/FFI/Performance/PlatypusCommon.pm
 lib/FFI/Performance/PlatypusSl.pm
 lib/FFI/Performance/Raw.pm
 lib/FFI/Performance/XS.pm
@@ -26,6 +28,7 @@ META.json
 META.yml
 README.pod
 t/benchmark.t
+t/cases.t
 t/impl_affix.t
 t/impl_affix_nofast.t
 t/impl_inline.t

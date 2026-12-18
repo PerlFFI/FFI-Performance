@@ -22,5 +22,14 @@ is test4(\3, \4), 9, 'test4(\3,\4) = 9';
 is test5(9, [1,2,3,4,5,6,7,8,9]), 45, "test5(9, [1,2,3,4,5,6,7,8,9]) = 45";
 
 my %dispatch = FFI::Performance::AffixCommon->dispatch;
-is $dispatch{test1}, 'fast', 'test1 (int -> int) uses a specialized XSUB';
-is_deeply [ grep { $dispatch{$_} ne 'generic' } qw( test2 test3 test4 test5 ) ], [], 'test2..test5 use generic dispatch';
+# Affix v1.4.4 has specialized XSUBs for these of the benchmark signatures
+# (one to three plain double, float, int32 or uint32 arguments); everything
+# else uses generic dispatch.
+is_deeply
+  [ sort grep { $dispatch{$_} eq 'fast' } keys %dispatch ],
+  [ sort qw( test1 test_sint32 test_uint32 test_float test_double test_double_pair ) ],
+  'specialized XSUBs are used for exactly the qualifying signatures';
+is_deeply
+  [ sort grep { $dispatch{$_} !~ /^(fast|generic)$/ } keys %dispatch ],
+  [],
+  'every binding has a known dispatch path';

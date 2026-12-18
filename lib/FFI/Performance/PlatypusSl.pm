@@ -4,12 +4,17 @@ use strict;
 use warnings;
 use FFI::Platypus;
 use FFI::CheckLib qw( find_lib );
+use FFI::Performance::PlatypusCommon;
 use base qw( Exporter );
 
-our @EXPORT = qw( test1 test2 test3 test4 test5 );
+our @EXPORT = (
+  qw( test1 test2 test3 test4 test5 ),
+  @FFI::Performance::PlatypusCommon::FUNCTIONS,
+  @FFI::Performance::PlatypusCommon::HELPERS,
+);
 
 # test4 writes back through its pointers: the benchmark treats losing this
-# as a failure (see case 06 in bin/ffi-performance-benchmark).
+# as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
 my $lib = find_lib lib => 'foo', libpath => 'foo';
@@ -30,5 +35,17 @@ sub test2 { $test2->call(@_) }
 sub test3 { $test3->call(@_) }
 sub test4 { $test4->call(@_) }
 sub test5 { $test5->call(@_) }
+
+# The other signatures, called through function objects the same way.
+{
+  my $ffi2 = FFI::Performance::PlatypusCommon->ffi;
+  foreach my $name (@FFI::Performance::PlatypusCommon::FUNCTIONS)
+  {
+    my $function = $ffi2->function( $name => FFI::Performance::PlatypusCommon->signature($name) );
+    no strict 'refs';
+    *{$name} = sub { $function->call(@_) };
+  }
+  FFI::Performance::PlatypusCommon->install_helpers(__PACKAGE__);
+}
 
 1;
