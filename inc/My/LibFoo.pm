@@ -31,7 +31,7 @@ sub shared_lib
   {
     return File::Spec->catfile($root, 'foo', 'libfoo.dll');
   }
-  my $dll = ExtUtils::CBuilder->new->lib_file(File::Spec->catfile($root, 'foo', 'libfoo.o'));
+  my $dll = $_[0]->cbuilder->lib_file(File::Spec->catfile($root, 'foo', 'libfoo.o'));
   $dll =~ s{libfoo\.dll$}{cygfoo-1.dll} if $^O eq 'cygwin';
   $dll;
 }
@@ -45,20 +45,46 @@ sub static_libs
 
 sub artifacts { ($_[0]->shared_lib, $_[0]->static_libs) }
 
+# The ExtUtils::CBuilder that builds the fixture.
+sub cbuilder { ExtUtils::CBuilder->new }
+
+# The compiler and linker configuration the fixture is built with, as
+# key/value pairs: ExtUtils::CBuilder's effective configuration, which is
+# all of %Config with its documented environment overrides (CC, CFLAGS, CXX,
+# CXXFLAGS, LD and LDFLAGS) applied, so cc, ccflags, optimize, cccdlflags,
+# ld, lddlflags, shrpenv and the rest are all included.  If its internals
+# ever change, %Config and those variables themselves are used instead.
+sub build_config
+{
+  my($class) = @_;
+  my $config = $class->cbuilder->{config};
+  return %$config if ref $config eq 'HASH' && %$config;
+  (%Config, map { ("ENV:$_" => $ENV{$_}) } qw( CC CFLAGS CXX CXXFLAGS LD LDFLAGS ));
+}
+
 # A digest of everything the fixture is built from: the name and contents
-# of every source and header in foo/, and the compiler and flags.  Contents,
-# not modification times, so an edit in the same second as the last build is
-# seen; names, so an added, removed or renamed file is seen.
+# of every source and header in foo/, the compiler and linker configuration
+# (see build_config), the flags for libffi, and this file, which holds the
+# build steps.  Contents, not modification times, so an edit in the same
+# second as the last build is seen; names, so an added, removed or renamed
+# file is seen.
 sub fingerprint
 {
   my($class) = @_;
   my $sha = Digest::SHA->new(256);
-  $sha->add(join "\0", 'config', $^O, $Config{cc}, $Config{ccflags}, $Config{lddlflags},
-                        Alien::FFI->cflags, Alien::FFI->libs, '');
+  my $add = sub { $sha->add(join('', map { defined $_ ? length($_) . ":$_" : '-' } @_), "\n") };
+
+  my %config = $class->build_config;
+  $add->(config => $_, $config{$_}) for sort keys %config;
+  $add->(platform => $^O);
+  $add->(libffi => Alien::FFI->cflags, Alien::FFI->libs);
+  $add->(recipe => (File::Spec->splitpath(__FILE__))[2]);
+  $sha->addfile(__FILE__, 'b');
+
   foreach my $file ($class->sources)
   {
     my $name = (File::Spec->splitpath($file))[2];
-    $sha->add(join "\0", 'file', $name, -s $file, '');
+    $add->(file => $name, -s $file);
     $sha->addfile($file, 'b');
   }
   $sha->hexdigest;
@@ -79,7 +105,7 @@ sub build_libfoo
   my $class = shift;
   my $mb = shift;
   
-  my $b = ExtUtils::CBuilder->new;
+  my $b = $class->cbuilder;
 
   # forget the last build until this one succeeds, and remove objects of
   # sources that may no longer exist

@@ -173,6 +173,42 @@ subtest 'source added and removed' => sub {
   is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
 };
 
+subtest 'compiler configuration change' => sub {
+  # every environment override ExtUtils::CBuilder honors changes the
+  # fingerprint (without building)
+  my $fingerprint = sub {
+    my $out = `'$^X' -Iinc -MMy::LibFoo -e 'print My::LibFoo->fingerprint' 2>&1`;
+    die "fingerprint: $out" if $?;
+    $out;
+  };
+  my $base = $fingerprint->();
+  foreach my $var (qw( CC CFLAGS CXX CXXFLAGS LD LDFLAGS ))
+  {
+    local $ENV{$var} = $var =~ /FLAGS/ ? '-DFFI_PERFORMANCE_TEST_UNUSED' : 'ffi-performance-test-tool';
+    isnt $fingerprint->(), $base, "$var changes the fingerprint";
+  }
+  is $fingerprint->(), $base, 'and the fingerprint is stable without them';
+
+  # a C flag that changes what the fixture returns, then a build with it,
+  # and a build without it, neither after a clean
+  edit('foo/foo.c', 'test_zero(void)                { return 43; }',
+       "test_zero(void)\n{\n#ifdef FFI_PERFORMANCE_TEST_ZERO\n  return FFI_PERFORMANCE_TEST_ZERO;\n#endif\n  return 43;\n}");
+  build('(foo.c can be configured by a flag)');
+  is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'test_zero() is 43 without the flag';
+
+  {
+    local $ENV{CFLAGS} = '-DFFI_PERFORMANCE_TEST_ZERO=44';
+    my $before = digests();
+    build('(with CFLAGS=-DFFI_PERFORMANCE_TEST_ZERO=44)');
+    my $after = digests();
+    isnt $after->{$_}, $before->{$_}, "$_ rebuilt" for qw( shared static xs );
+  }
+  is_deeply test_zero(), { XS => 44, PlatypusAttach => 44, Inline => 44 }, 'every binding uses the fixture built with the new CFLAGS';
+
+  build('(without CFLAGS again)');
+  is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'and the one built without them after that';
+};
+
 foreach my $missing (qw( shared static ))
 {
   subtest "missing $missing library" => sub {
