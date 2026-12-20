@@ -11,6 +11,7 @@ use File::Copy qw( move );
 use Config;
 use Text::ParseWords qw( shellwords );
 use File::chdir;
+use Digest::SHA;
 
 my $root = $FindBin::Bin;
 
@@ -22,8 +23,6 @@ sub sources
   closedir $dh;
   @list;
 }
-
-sub headers { grep /\.h$/, $_[0]->sources }
 
 # The shared library, as FFI::CheckLib finds it for each platform's naming.
 sub shared_lib
@@ -46,11 +45,33 @@ sub static_libs
 
 sub artifacts { ($_[0]->shared_lib, $_[0]->static_libs) }
 
-# True if every artifact exists and is newer than every source and header.
+# A digest of everything the fixture is built from: the name and contents
+# of every source and header in foo/, and the compiler and flags.  Contents,
+# not modification times, so an edit in the same second as the last build is
+# seen; names, so an added, removed or renamed file is seen.
+sub fingerprint
+{
+  my($class) = @_;
+  my $sha = Digest::SHA->new(256);
+  $sha->add(join "\0", 'config', $^O, $Config{cc}, $Config{ccflags}, $Config{lddlflags},
+                        Alien::FFI->cflags, Alien::FFI->libs, '');
+  foreach my $file ($class->sources)
+  {
+    my $name = (File::Spec->splitpath($file))[2];
+    $sha->add(join "\0", 'file', $name, -s $file, '');
+    $sha->addfile($file, 'b');
+  }
+  $sha->hexdigest;
+}
+
+# True if every artifact exists and was built from the current fingerprint,
+# which is kept in the Module::Build notes after each successful build.
 sub up_to_date
 {
   my($class, $mb) = @_;
-  $mb->up_to_date([ $class->sources ], [ $class->artifacts ]);
+  return 0 if grep { !-e } $class->artifacts;
+  my $built = $mb->notes('libfoo_fingerprint');
+  defined $built && $built eq $class->fingerprint;
 }
 
 sub build_libfoo
@@ -59,6 +80,12 @@ sub build_libfoo
   my $mb = shift;
   
   my $b = ExtUtils::CBuilder->new;
+
+  # forget the last build until this one succeeds, and remove objects of
+  # sources that may no longer exist
+  my $fingerprint = $class->fingerprint;
+  $mb->notes(libfoo_fingerprint => undef);
+  unlink glob(File::Spec->catfile($root, 'foo', '*.o')), glob(File::Spec->catfile($root, 'foo', '*.obj'));
   
   # every object depends on every header, so a change to any source
   # rebuilds them all; the fixture is small
@@ -125,6 +152,7 @@ sub build_libfoo
     die "TODO";
   }
 
+  $mb->notes(libfoo_fingerprint => $fingerprint);
 }
 
 sub run

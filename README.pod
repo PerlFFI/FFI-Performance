@@ -46,13 +46,16 @@ https://twitter.com/mikegrb/status/531186796450033664/photo/1
 
 C<./Build> compiles the native benchmark fixture in F<foo/> into a shared
 library, for the FFI implementations, and a static library, which the XS
-and Inline implementations link.  It rebuilds them whenever they are
-missing or older than any source or header in F<foo/>, and otherwise leaves
-them alone, so after editing or pulling changes to F<foo/> a plain
-C<./Build> is enough; C<./Build clean> is not needed.  The XS module is
-recompiled and relinked when a header or the static library is newer than
-it, and Inline rebuilds its module when the headers or the static library
-change.
+and Inline implementations link.  It rebuilds them whenever one is missing
+or the names or contents of the sources and headers in F<foo/> (or the
+compiler and flags) have changed since the last build, and otherwise
+leaves them alone, so after editing, adding, removing or pulling changes to
+files in F<foo/> a plain C<./Build> is enough; C<./Build clean> is not
+needed.  Changes are found by a digest of the contents, kept in the
+Module::Build notes, not by modification times, so an edit in the same
+second as the last build is not missed.  The XS module is recompiled and
+relinked when the fixture it was built against changes, and Inline rebuilds
+its module when the headers or the static library change.
 
 F<t/build.t> tests these incremental builds in a copy of the distribution.
 It compiles the distribution several times, so it only runs when

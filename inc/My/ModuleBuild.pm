@@ -6,9 +6,10 @@ use My::LibFoo;
 use base qw( Module::Build );
 
 # The native fixture in foo/ is rebuilt by every ./Build, ./Build test (or
-# any other action that builds the code) and ./Build libfoo whose artifacts
-# are missing or older than any source or header in foo/; otherwise it is
-# left alone.  See My::LibFoo.
+# any other action that builds the code) and ./Build libfoo when an artifact
+# is missing or the names or contents of its sources and headers have
+# changed since the last build (see My::LibFoo::fingerprint); otherwise it
+# is left alone.
 
 sub ACTION_code
 {
@@ -25,19 +26,23 @@ sub ACTION_libfoo
 }
 
 # The XS module includes the headers in foo/ and links libfoostatic, which
-# Module::Build does not know: when either is newer than the compiled XS
-# object or the linked module, remove both, so that Module::Build recompiles
-# and relinks them.
+# Module::Build does not know.  When the fixture it was built against (by
+# fingerprint, which covers the headers and everything in libfoostatic) is
+# not the current one, remove the XS object and module, so that
+# Module::Build recompiles and relinks them.
 sub process_xs
 {
   my($self, $file) = @_;
   my $spec = $self->_infer_xs_spec($file);
-  my @derived = ($spec->{obj_file}, $spec->{lib_file});
-  unless($self->up_to_date([ $file, My::LibFoo->headers, My::LibFoo->static_libs ], \@derived))
+  my $fingerprint = My::LibFoo->fingerprint;
+  my $built = $self->notes('xs_fixture_fingerprint');
+  unless(defined $built && $built eq $fingerprint)
   {
-    unlink grep { -e } @derived;
+    $self->notes(xs_fixture_fingerprint => undef);
+    unlink grep { -e } $spec->{obj_file}, $spec->{lib_file};
   }
   $self->SUPER::process_xs($file);
+  $self->notes(xs_fixture_fingerprint => $fingerprint);
 }
 
 # Not part of the default build: it downloads Affix from CPAN.

@@ -5,6 +5,7 @@ use Cwd qw( abs_path );
 use ExtUtils::Manifest qw( maniread manicopy );
 use File::Temp qw( tempdir );
 use Config;
+use Digest::SHA;
 
 # Incremental builds of the native fixture in foo/ (see My::LibFoo and
 # My::ModuleBuild): builds a copy of the distribution in a temporary
@@ -50,9 +51,15 @@ sub mtimes
   +{ map { $_ => (defined $files->{$_} && -e $files->{$_} ? (stat _)[9] : undef) } keys %$files };
 }
 
-# Edit a file and push its modification time past every build product, so
-# that the one-second resolution of modification times cannot hide it.
-sub edit
+# Digests of the fixture libraries and the XS module, which show what a
+# build changed without relying on modification times.
+sub digests
+{
+  my $files = files();
+  +{ map { $_ => (defined $files->{$_} && -e $files->{$_} ? Digest::SHA->new(256)->addfile($files->{$_}, 'b')->hexdigest : undef) } keys %$files };
+}
+
+sub replace_text
 {
   my($file, $from, $to) = @_;
   open my $in, '<', $file or die "$file: $!";
@@ -62,6 +69,24 @@ sub edit
   open my $out, '>', $file or die "$file: $!";
   print $out $text;
   close $out;
+}
+
+# Edit a file in foo/ but keep its modification time, as an edit in the
+# same second as the last build does: the build must see the new contents.
+sub edit
+{
+  my($file, $from, $to) = @_;
+  my($atime, $mtime) = (stat $file)[8,9];
+  replace_text($file, $from, $to);
+  utime $atime, $mtime, $file or die "utime $file: $!";
+}
+
+# Edit a file outside foo/ and push its modification time past every build
+# product: Module::Build's own .xs to .c step goes by modification time.
+sub edit_newer
+{
+  my($file, $from, $to) = @_;
+  replace_text($file, $from, $to);
   my $later = time + 2;
   utime $later, $later, $file;
   sleep 3;
@@ -79,6 +104,16 @@ sub test_zero
   \%got;
 }
 
+# whether the shared library exports $symbol, and the static library's members
+sub exports
+{
+  my($symbol) = @_;
+  my $out = `'$^X' -MFFI::Platypus -e 'print FFI::Platypus->new( api => 2, lib => [shift] )->find_symbol(shift) ? 1 : 0' '@{[ files()->{shared} ]}' '$symbol' 2>&1`;
+  die "find_symbol: $out" if $?;
+  $out;
+}
+sub members { sort split /\n/, `ar t foo/libfoostatic.a` }
+
 run_ok 'perl Build.PL', $^X, 'Build.PL';
 build('(first build)');
 my $first = mtimes();
@@ -89,32 +124,53 @@ sleep 2;
 build('(nothing changed)');
 is_deeply mtimes(), $first, 'an unchanged build rebuilds nothing';
 
-subtest 'source change' => sub {
+subtest 'source change, same modification time' => sub {
+  # right after the last build, and the old modification time kept
   edit('foo/foo.c', 'test_zero(void)                { return 42; }', 'test_zero(void)                { return 43; }');
-  my $before = mtimes();
+  my $before = digests();
   build('(foo.c changed)');
-  my $after = mtimes();
-  cmp_ok $after->{$_}, '>', $before->{$_}, "$_ rebuilt" for qw( shared static xs );
+  my $after = digests();
+  isnt $after->{$_}, $before->{$_}, "$_ rebuilt" for qw( shared static xs );
   is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding uses the new fixture';
 };
 
-subtest 'header change' => sub {
+subtest 'header change, same modification time' => sub {
   # a new inline function in the header, called by the XS module, so the
   # XS module only works if it is recompiled with the new header
   edit('foo/foo.h', '#endif', "static inline int test_header_marker(void) { return 7; }\n\n#endif");
-  edit('lib/FFI/Performance/XS.xs', "int\ntest_zero()\n", "int\ntest_header_marker()\n\n\nint\ntest_zero()\n");
-  my $before = mtimes();
+  edit_newer('lib/FFI/Performance/XS.xs', "int\ntest_zero()\n", "int\ntest_header_marker()\n\n\nint\ntest_zero()\n");
   build('(foo.h changed)');
-  my $after = mtimes();
-  cmp_ok $after->{$_}, '>', $before->{$_}, "$_ rebuilt" for qw( shared static xs );
   my $out = `'$^X' -Mblib -MFFI::Performance::XS -e 'print FFI::Performance::XS::test_header_marker()' 2>&1`;
   is $out, 7, 'the XS module was compiled with the new header';
 
   # only the header this time: the XS module must still be recompiled
   edit('foo/foo.h', 'return 7;', 'return 8;');
+  my $before = digests();
   build('(only foo.h changed)');
+  isnt digests()->{xs}, $before->{xs}, 'xs rebuilt';
   $out = `'$^X' -Mblib -MFFI::Performance::XS -e 'print FFI::Performance::XS::test_header_marker()' 2>&1`;
   is $out, 8, 'a change to the header alone recompiles the XS module';
+};
+
+subtest 'source added and removed' => sub {
+  # older than every build product, so only its name gives it away
+  my $file = 'foo/extra.c';
+  open my $fh, '>', $file or die "$file: $!";
+  print $fh "int test_extra_symbol(void) { return 5; }\n";
+  close $fh;
+  my $old = time - 86400;
+  utime $old, $old, $file or die "utime $file: $!";
+
+  build('(foo/extra.c added)');
+  is exports('test_extra_symbol'), 1, 'the shared library exports the new function';
+  ok((grep { $_ eq 'extra.o' } members()), 'the static library has the new object');
+
+  unlink $file or die "unlink $file: $!";
+  build('(foo/extra.c removed)');
+  is exports('test_extra_symbol'), 0, 'the shared library no longer exports it';
+  is_deeply [ members() ], [ 'foo.o' ], 'the static library has only the remaining object';
+  ok !-e 'foo/extra.o', 'the obsolete object is removed';
+  is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
 };
 
 foreach my $missing (qw( shared static ))
@@ -122,7 +178,6 @@ foreach my $missing (qw( shared static ))
   subtest "missing $missing library" => sub {
     my $file = files()->{$missing};
     unlink $file or die "unlink $file: $!";
-    sleep 2;
     build("($file removed)");
     ok -e $file, "$file rebuilt";
     is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
