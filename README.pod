@@ -236,6 +236,15 @@ variadic types when the function is attached.
 
 =item *
 
+FFI::Raw calls a callback without C<G_EVAL>, so a callback that dies
+unwinds through the native frames, while Platypus contains the exception
+with C<G_EVAL> and pays for that on every callback.  So the callback results
+of Raw and Platypus compare different exception-handling semantics, not
+only dispatch and marshalling; the cost of C<G_EVAL> alone is not measured.
+See L<FFI::Performance::Raw/CALLBACKS AND EXCEPTIONS>.
+
+=item *
+
 Affix creates a callback's trampoline on the first call and caches it by
 the code reference's address.  The correctness check makes that first call,
 so the timed calls measure steady-state invocation plus the cache lookup.
