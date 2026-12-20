@@ -28,6 +28,7 @@ META.json
 META.yml
 README.pod
 t/benchmark.t
+t/build.t
 t/cases.t
 t/handles.t
 t/impl_affix.t

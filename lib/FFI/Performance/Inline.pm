@@ -3,6 +3,7 @@ package FFI::Performance::Inline;
 use strict;
 use warnings;
 use Config;
+use Digest::SHA ();
 use File::chdir;
 use Inline::C 0.56 ();
 
@@ -19,7 +20,14 @@ use Inline::C 0.56 ();
 our $C_CODE;
 
 BEGIN {
-  $C_CODE = <<'C';
+  # Inline reuses its build in _Inline when the C code is unchanged, but
+  # that build also depends on the headers and the static library in foo/.
+  # A digest of them in the C code makes Inline rebuild when they change.
+  my $sha = Digest::SHA->new(256);
+  $sha->addfile($_, 'b') for sort(glob "$CWD/foo/*.h"), "$CWD/foo/libfoostatic.a";
+  $C_CODE = "/* fixture: @{[ $sha->hexdigest ]} */\n";
+
+  $C_CODE .= <<'C';
 #include <foo.h>
 
 extern int test1(int);
