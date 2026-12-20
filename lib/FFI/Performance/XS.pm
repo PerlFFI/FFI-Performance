@@ -17,6 +17,9 @@ our @EXPORT = qw(
   test_point_ptr test_point_val test_point_ret
   test_varargs test_callback
   make_point point_xy make_callback opaque_address make_varargs
+  test_handle_value test_handle_value_opaque test_handle_first test_handle_first_opaque
+  test_handle_peer test_handle_peer_opaque test_handle_mixed test_handle_mixed_opaque
+  handle_address
 );
 
 # test4 writes back through its pointers: the benchmark treats losing this
@@ -28,6 +31,15 @@ our $VERSION = '0.01';
 require XSLoader;
 XSLoader::load('FFI::Performance::XS', $VERSION);
 
+# The handle functions are xsubs in the handle class, so they can be called
+# as methods; the same xsubs are exported as test_handle_<method> (see cases
+# 28-36 in FFI::Performance::Cases).
+foreach my $method (qw( value first peer mixed ))
+{
+  no strict 'refs';
+  *{"test_handle_$_"} = \&{"FFI::Performance::XS::Handle::$_"} for $method, "${method}_opaque";
+}
+
 @EXPORT = grep { __PACKAGE__->can($_) } @EXPORT;
 
 # Helpers used by FFI::Performance::Cases outside the timed code.  Records
@@ -38,6 +50,8 @@ sub point_xy       { @{ $_[0] }{qw( x y )} }
 sub make_callback  { $_[0] }
 sub opaque_address { $_[0] }
 sub make_varargs   { [ @_ ] }
+# handle objects are references to the address, blessed into the handle class
+sub handle_address { ref $_[0] eq 'FFI::Performance::XS::Handle' ? ${ $_[0] } : undef }
 
 sub new
 {

@@ -48,6 +48,52 @@ xs_callback_trampoline(int value)
   return ret;
 }
 
+/*
+ * Handles (cases 28-36): the same representation and checks as the stock
+ * T_PTROBJ typemap, and as FFI::Platypus's object(Class): a reference to
+ * the address as an integer, blessed into the handle class.  An argument
+ * must be an object of that class (or a subclass); anything else croaks.
+ * The _opaque functions pass the address as a plain integer instead.
+ */
+
+#define XS_HANDLE_CLASS "FFI::Performance::XS::Handle"
+
+static test_handle_t *
+xs_sv_to_handle(pTHX_ SV *sv)
+{
+  if(sv_isobject(sv) && sv_derived_from(sv, XS_HANDLE_CLASS))
+  {
+    SV *inner = SvRV(sv);
+    return SvOK(inner) ? INT2PTR(test_handle_t *, SvIV(inner)) : NULL;
+  }
+  croak("argument must be an object of class %s", XS_HANDLE_CLASS);
+  return NULL; /* not reached */
+}
+
+static SV *
+xs_handle_to_sv(pTHX_ test_handle_t *h)
+{
+  if(h == NULL)
+    return &PL_sv_undef;
+  return sv_setref_pv(newSV(0), XS_HANDLE_CLASS, (void *) h);
+}
+
+static int32_t
+xs_handle_mixed(pTHX_ test_handle_t *h, const char *name, IV n, SV *out)
+{
+  int32_t value, ret;
+  SV *target = NULL;
+  if(SvROK(out))
+  {
+    target = SvRV(out);
+    value = (int32_t) SvIV(target);
+  }
+  ret = test_handle_mixed(h, name, (int32_t) n, target ? &value : NULL);
+  if(target != NULL && !SvREADONLY(target))
+    sv_setiv(target, value);
+  return ret;
+}
+
 MODULE = FFI::Performance::XS   PACKAGE = FFI::Performance::XS
 
 int
@@ -489,5 +535,84 @@ test_callback(cb, x)
   CODE:
     xs_callback_sv = cb;
     RETVAL = test_callback(xs_callback_trampoline, x);
+  OUTPUT:
+    RETVAL
+
+
+MODULE = FFI::Performance::XS   PACKAGE = FFI::Performance::XS::Handle
+
+
+IV
+value(h)
+    SV *h
+  CODE:
+    RETVAL = test_handle_value(xs_sv_to_handle(aTHX_ h));
+  OUTPUT:
+    RETVAL
+
+
+IV
+value_opaque(p)
+    IV p
+  CODE:
+    RETVAL = test_handle_value(INT2PTR(test_handle_t *, p));
+  OUTPUT:
+    RETVAL
+
+
+SV *
+first()
+  CODE:
+    RETVAL = xs_handle_to_sv(aTHX_ test_handle_first());
+  OUTPUT:
+    RETVAL
+
+
+IV
+first_opaque()
+  CODE:
+    RETVAL = PTR2IV(test_handle_first());
+  OUTPUT:
+    RETVAL
+
+
+SV *
+peer(h)
+    SV *h
+  CODE:
+    RETVAL = xs_handle_to_sv(aTHX_ test_handle_peer(xs_sv_to_handle(aTHX_ h)));
+  OUTPUT:
+    RETVAL
+
+
+IV
+peer_opaque(p)
+    IV p
+  CODE:
+    RETVAL = PTR2IV(test_handle_peer(INT2PTR(test_handle_t *, p)));
+  OUTPUT:
+    RETVAL
+
+
+IV
+mixed(h, name, n, out)
+    SV *h
+    const char *name
+    IV n
+    SV *out
+  CODE:
+    RETVAL = xs_handle_mixed(aTHX_ xs_sv_to_handle(aTHX_ h), name, n, out);
+  OUTPUT:
+    RETVAL
+
+
+IV
+mixed_opaque(p, name, n, out)
+    IV p
+    const char *name
+    IV n
+    SV *out
+  CODE:
+    RETVAL = xs_handle_mixed(aTHX_ INT2PTR(test_handle_t *, p), name, n, out);
   OUTPUT:
     RETVAL

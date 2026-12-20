@@ -18,19 +18,25 @@ my @opaque    = qw( 22 );
 my @records   = qw( 23 24 25 );
 my @variadic  = qw( 26 );
 my @callback  = qw( 27 );
+# native handles: raw opaque baselines and object(Class) conversions
+my @handle_opaque = qw( 28 31 33 35 );
+my @handle_object = qw( 29 30 32 34 36 );
+my %handle_object = map { $_ => 1 } @handle_object;
 
 my %expected = (
   XS             => [ @all ],
   PlatypusAttach => [ @all ],
   PlatypusCall   => [ @all ],
-  Affix          => [ @all ],
-  AffixNoFast    => [ @all ],
+  # no equivalent of object(Class)
+  Affix          => [ grep { !$handle_object{$_} } @all ],
+  AffixNoFast    => [ grep { !$handle_object{$_} } @all ],
   # methods on the XS object: only the original cases
   OO             => [ @original ],
   # Inline's automatic wrappers: scalars and opaque pointers
   Inline         => [ qw( 01 02 03 ), @scalar, @opaque ],
   # FFI::Raw: no pointers to scalars, arrays, records or variadic functions
-  Raw            => [ qw( 01 02 03 ), @scalar, @opaque, @callback ],
+  # and no object(Class); the mixed handle signature needs an output pointer
+  Raw            => [ qw( 01 02 03 ), @scalar, @opaque, @callback, grep { $_ ne '35' } @handle_opaque ],
 );
 
 # With 32-bit Perl integers, XS and Inline cannot represent int64_t and

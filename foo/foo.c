@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <string.h>
 #include "foo.h"
 
 int
@@ -106,4 +107,36 @@ int
 test_callback(test_callback_t cb, int x)
 {
   return cb(x) + 1;
+}
+
+/*
+ * Handles for the object(Class) cases.  Two long-lived handles point at each
+ * other, so a function can return a handle other than its argument without
+ * allocating: nothing here allocates or frees, and the handles are never
+ * freed, so a Perl object wrapping one can be created and destroyed freely.
+ * NULL is tolerated so that a failed conversion is reported by the
+ * correctness check instead of crashing.
+ */
+
+struct test_handle {
+  int32_t value;
+  struct test_handle *peer;
+};
+
+static test_handle_t test_handle_a;
+static test_handle_t test_handle_b = { 22, &test_handle_a };
+static test_handle_t test_handle_a = { 11, &test_handle_b };
+
+test_handle_t *test_handle_first(void)              { return &test_handle_a; }
+int32_t        test_handle_value(const test_handle_t *h) { return h ? h->value : -1; }
+test_handle_t *test_handle_peer(const test_handle_t *h)  { return h ? h->peer : NULL; }
+
+/* every input is observable: the string's length, n and the handle's value */
+int32_t
+test_handle_mixed(const test_handle_t *h, const char *name, int32_t n, int32_t *out)
+{
+  if(h == NULL || name == NULL || out == NULL)
+    return -1;
+  *out = h->value * 100 + n;
+  return (int32_t) strlen(name);
 }

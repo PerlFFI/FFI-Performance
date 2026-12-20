@@ -12,6 +12,7 @@ use base qw( Exporter );
 our @EXPORT = (
   @FFI::Performance::PlatypusCommon::FUNCTIONS,
   @FFI::Performance::PlatypusCommon::HELPERS,
+  @FFI::Performance::PlatypusCommon::HANDLE_FUNCTIONS,
 );
 
 # test4 writes back through its pointers: the benchmark treats losing this
@@ -26,6 +27,20 @@ our $WRITEBACK = 1;
     no strict 'refs';
     *{$name} = sub { $function->call(@_) };
   }
+
+  # The handle functions are installed into the handle class, as methods,
+  # and the same subs are exported as test_handle_<method> (see cases
+  # 28-36).
+  foreach my $f (FFI::Performance::PlatypusCommon->handle_functions(__PACKAGE__ . '::Handle'))
+  {
+    my($method, $native, $args, $ret) = @$f;
+    my $function = $ffi->function( $native => $args => $ret );
+    my $sub = sub { $function->call(@_) };
+    no strict 'refs';
+    *{__PACKAGE__ . "::Handle::$method"} = $sub;
+    *{"test_handle_$method"} = $sub;
+  }
+
   FFI::Performance::PlatypusCommon->install_helpers(__PACKAGE__);
 }
 

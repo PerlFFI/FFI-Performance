@@ -16,6 +16,9 @@ our @EXPORT = qw(
   test_point_ptr test_point_val test_point_ret
   test_varargs test_callback
   make_point point_xy make_callback opaque_address make_varargs
+  test_handle_value test_handle_value_opaque test_handle_first test_handle_first_opaque
+  test_handle_peer test_handle_peer_opaque test_handle_mixed test_handle_mixed_opaque
+  handle_address
 );
 
 # test4 writes back through its pointers: the benchmark treats losing this
@@ -53,11 +56,40 @@ sub test_point_ret { +{ x => $_[0], y => $_[1] } }
 sub test_varargs { my($n, @v) = @_; my $t = 0; $t += $_ for @v[0..$n-1]; $t }
 sub test_callback { $_[0]->($_[1]) + 1 }
 
+# Handles: two fake addresses that are each other's peer, and objects that
+# are references to the address blessed into the handle class, as
+# object(Class) makes them.  The handle functions are methods of the handle
+# class, exported as test_handle_<method>.
+my %handle_value = ( 0x2000 => 11, 0x3000 => 22 );
+my %handle_peer  = ( 0x2000 => 0x3000, 0x3000 => 0x2000 );
+sub _handle_ptr
+{
+  my($h) = @_;
+  die "argument must be an object of class FFI::Performance::FakeGood::Handle\n"
+    unless ref $h eq 'FFI::Performance::FakeGood::Handle';
+  $$h;
+}
+sub _handle_obj { my $p = $_[0]; bless \$p, 'FFI::Performance::FakeGood::Handle' }
+sub FFI::Performance::FakeGood::Handle::value_opaque { $handle_value{$_[0]} // -1 }
+sub FFI::Performance::FakeGood::Handle::value        { $handle_value{_handle_ptr($_[0])} // -1 }
+sub FFI::Performance::FakeGood::Handle::first_opaque { 0x2000 }
+sub FFI::Performance::FakeGood::Handle::first        { _handle_obj(0x2000) }
+sub FFI::Performance::FakeGood::Handle::peer_opaque  { $handle_peer{$_[0]} }
+sub FFI::Performance::FakeGood::Handle::peer         { _handle_obj($handle_peer{_handle_ptr($_[0])}) }
+sub FFI::Performance::FakeGood::Handle::mixed_opaque { ${$_[3]} = $handle_value{$_[0]} * 100 + $_[2]; length $_[1] }
+sub FFI::Performance::FakeGood::Handle::mixed        { FFI::Performance::FakeGood::Handle::mixed_opaque(_handle_ptr($_[0]), @_[1..3]) }
+BEGIN {
+  no strict 'refs';
+  *{"test_handle_$_"} = \&{"FFI::Performance::FakeGood::Handle::$_"}
+    for map { ($_, "${_}_opaque") } qw( value first peer mixed );
+}
+
 sub make_point     { +{ x => $_[0], y => $_[1] } }
 sub point_xy       { @{ $_[0] }{qw( x y )} }
 sub make_callback  { $_[0] }
 sub opaque_address { $_[0] }
 sub make_varargs   { [ @_ ] }
+sub handle_address { ref $_[0] eq 'FFI::Performance::FakeGood::Handle' ? ${ $_[0] } : undef }
 
 # Make $package a copy of this implementation with some functions replaced,
 # for fixtures that break exactly one case.

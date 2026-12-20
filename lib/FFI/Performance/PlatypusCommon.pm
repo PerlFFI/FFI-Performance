@@ -33,7 +33,37 @@ our @FUNCTIONS = qw(
   test_varargs test_callback
 );
 
-our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs );
+our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs handle_address );
+
+# exported names of the handle functions (see handle_functions)
+our @HANDLE_FUNCTIONS = map { ("test_handle_$_", "test_handle_${_}_opaque") } qw( first mixed peer value );
+
+# The handle functions of cases 28-36 in FFI::Performance::Cases, as method
+# name => [ native function, arguments, return ].  HANDLE stands for
+# object($class) in the object functions and for opaque in the _opaque ones.
+my %handle_signatures = (
+  value => [ test_handle_value => ['HANDLE']                               => 'sint32' ],
+  first => [ test_handle_first => []                                       => 'HANDLE' ],
+  peer  => [ test_handle_peer  => ['HANDLE']                               => 'HANDLE' ],
+  mixed => [ test_handle_mixed => ['HANDLE', 'string', 'sint32', 'sint32*'] => 'sint32' ],
+);
+
+# Each handle function as [ method name, native function, arguments, return ]
+# for the handle class $class: the object(Class) function and its opaque
+# baseline.
+sub handle_functions
+{
+  my($class, $handle_class) = @_;
+  map {
+    my $method = $_;
+    my($native, $args, $ret) = @{ $handle_signatures{$method} };
+    map {
+      my($suffix, $type) = @$_;
+      my @args = map { $_ eq 'HANDLE' ? $type : $_ } @$args;
+      [ "$method$suffix", $native, \@args, $ret eq 'HANDLE' ? $type : $ret ];
+    } ([ '' => "object($handle_class)" ], [ _opaque => 'opaque' ]);
+  } sort keys %handle_signatures;
+}
 
 my %signatures = (
   test1            => [ ['int']                                   => 'int'    ],
@@ -84,7 +114,8 @@ sub ffi
 
 sub signature { @{ $signatures{$_[1]} } }
 
-# Helpers used by FFI::Performance::Cases outside the timed code.  Records are
+# Helpers used by FFI::Performance::Cases outside the timed code
+# (handle_address is made by install_helpers).  Records are
 # FFI::Platypus::Record objects; callbacks are FFI::Platypus closures, which
 # must be kept alive while C can call them; opaque pointers are integers.
 sub make_point     { FFI::Performance::PlatypusCommon::Point->new( x => $_[0], y => $_[1] ) }
@@ -94,12 +125,16 @@ sub opaque_address { $_[0] }
 # the variadic types are fixed when the function is attached
 sub make_varargs   { [ @_ ] }
 
-# Install the helpers into an implementation's package.
+# Install the helpers into an implementation's package.  Handle objects are
+# what object(Class) makes: a reference to the address, blessed into the
+# implementation's handle class, ${pkg}::Handle.
 sub install_helpers
 {
   my($class, $pkg) = @_;
   no strict 'refs';
-  *{"${pkg}::$_"} = \&{$_} for @HELPERS;
+  *{"${pkg}::$_"} = \&{$_} for grep { $_ ne 'handle_address' } @HELPERS;
+  my $handle_class = "${pkg}::Handle";
+  *{"${pkg}::handle_address"} = sub { ref $_[0] eq $handle_class ? ${ $_[0] } : undef };
 }
 
 1;

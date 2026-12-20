@@ -53,6 +53,193 @@ my @identity = (
   [ '18', 'double',                  test_double => '1.5',                  'float' ],
 );
 
+# Native handle cases (28-36): the object(Class) type of FFI::Platypus, and
+# raw opaque baselines that call the same native functions.  The fixture
+# (test_handle_* in foo/foo.c) has two long-lived handles, A (value 11) and
+# B (value 22), that point at each other; nothing allocates or frees.
+#
+# Implementations bind each native function twice, in their handle class
+# (e.g. FFI::Performance::XS::Handle):
+#
+#   value  value_opaque    int32_t test_handle_value(handle)
+#   first  first_opaque    handle  test_handle_first(void)     returns A
+#   peer   peer_opaque     handle  test_handle_peer(handle)    A <-> B
+#   mixed  mixed_opaque    int32_t test_handle_mixed(handle, string, int32_t, int32_t *out)
+#
+# The object functions take and return objects blessed into the handle
+# class; the _opaque ones take and return the implementation's opaque
+# pointer.  Both are exported as test_handle_<name>, the same functions, not
+# wrappers, so case 29 (a direct call) and case 30 (a method call) run the
+# same code and differ only by Perl method dispatch.
+#
+# Handles are borrowed, not owned: the handle class has no DESTROY.  The
+# return cases free each returned object when the next iteration replaces
+# $result, so the timing includes Perl's normal destruction of the object,
+# but no native free.
+#
+# Implementations that support these cases export one more helper, used in
+# setup and check only:
+#
+#   handle_address($obj)   the address of a handle object, or undef unless
+#                          $obj is blessed into the handle class
+
+# the object argument checks shared by the cases that pass objects: an
+# object of the right class works, and anything else is refused
+my $refuses_non_objects = q{
+  foreach my $bad ([ 'the unblessed address' => handle_address($handle) ],
+                   [ 'an object of another class' => bless(\(my $x = handle_address($handle)), 'FFI::Performance::NotAHandle') ])
+  {
+    my($what, $arg) = @$bad;
+    my $r = eval { test_handle_value($arg) };
+    return "test_handle_value accepted $what of a handle (returned $r); object(Class) must refuse it" unless $@;
+  }
+};
+
+my @handle_cases = (
+  {
+    name  => '28 opaque handle argument (baseline for 29)',
+    needs => [qw( test_handle_first_opaque test_handle_value_opaque )],
+    setup => 'my $ptr = test_handle_first_opaque();',
+    code  => 'my $result = test_handle_value_opaque($ptr);',
+    check => 'my $r = test_handle_value_opaque($ptr); $r == 11 ? undef : "test_handle_value_opaque(A) returned $r (expected 11)"',
+  },
+  {
+    name  => '29 object handle argument',
+    needs => [qw( test_handle_first test_handle_value handle_address )],
+    setup => 'my $handle = test_handle_first();',
+    code  => 'my $result = test_handle_value($handle);',
+    check => qq{
+      return "test_handle_first did not return a handle object" unless defined handle_address(\$handle);
+      my \$r = test_handle_value(\$handle);
+      return "test_handle_value(A) returned \$r (expected 11)" unless \$r == 11;
+      $refuses_non_objects;
+      undef;
+    },
+  },
+  {
+    # the same function as case 29, called as a method: compare the two for
+    # the cost of Perl method dispatch
+    name  => '30 object handle argument, method call',
+    needs => [qw( test_handle_first test_handle_value handle_address )],
+    setup => 'my $handle = test_handle_first();',
+    code  => 'my $result = $handle->value;',
+    check => q{
+      my $method = $handle->can('value')
+        or return { unsupported => 'the handle class has no value method' };
+      return "the value method is not the same function as test_handle_value"
+        unless $method == \&test_handle_value;
+      my $r = $handle->value;
+      $r == 11 ? undef : "A->value returned $r (expected 11)";
+    },
+  },
+  {
+    name  => '31 opaque handle return (baseline for 32)',
+    needs => [qw( test_handle_first_opaque test_handle_value_opaque opaque_address )],
+    code  => 'my $result = test_handle_first_opaque();',
+    check => q{
+      my $r = test_handle_first_opaque();
+      my $address = opaque_address($r);
+      return "test_handle_first_opaque returned a null pointer" unless $address;
+      my $value = test_handle_value_opaque($r);
+      $value == 11 ? undef : "test_handle_first_opaque returned a handle with value $value (expected 11)";
+    },
+  },
+  {
+    # two objects are kept and checked, so an object reused between calls is
+    # caught
+    name  => '32 object handle return',
+    needs => [qw( test_handle_first test_handle_value test_handle_first_opaque opaque_address handle_address )],
+    code  => 'my $result = test_handle_first();',
+    check => q{
+      my $first  = test_handle_first();
+      my $second = test_handle_first();
+      my $want   = opaque_address(test_handle_first_opaque());
+      foreach my $r ($first, $second)
+      {
+        my $got = handle_address($r);
+        return "test_handle_first returned @{[ defined $r ? $r : 'undef' ]}, not a handle object" unless defined $got;
+        return "test_handle_first returned a handle object with address $got (expected $want)" unless $got == $want;
+      }
+      return "test_handle_first returned the same object twice" if $first == $second;
+      my $value = test_handle_value($first);
+      $value == 11 ? undef : "test_handle_first returned a handle with value $value (expected 11)";
+    },
+  },
+  {
+    name  => '33 opaque handle round trip (baseline for 34)',
+    needs => [qw( test_handle_first_opaque test_handle_peer_opaque test_handle_value_opaque opaque_address )],
+    setup => 'my $ptr = test_handle_first_opaque();',
+    code  => 'my $result = test_handle_peer_opaque($ptr);',
+    check => q{
+      my $r = test_handle_peer_opaque($ptr);
+      my($from, $to) = (opaque_address($ptr), opaque_address($r));
+      return "test_handle_peer_opaque(A) returned address $to (expected another handle than $from)" if !$to || $from == $to;
+      my $value = test_handle_value_opaque($r);
+      $value == 22 ? undef : "test_handle_peer_opaque(A) returned a handle with value $value (expected 22)";
+    },
+  },
+  {
+    name  => '34 object handle round trip',
+    needs => [qw( test_handle_first test_handle_peer test_handle_value
+                  test_handle_first_opaque test_handle_peer_opaque opaque_address handle_address )],
+    setup => 'my $handle = test_handle_first();',
+    code  => 'my $result = test_handle_peer($handle);',
+    check => qq{
+      my \$r = test_handle_peer(\$handle);
+      my \$got = handle_address(\$r);
+      return "test_handle_peer(A) returned \@{[ defined \$r ? \$r : 'undef' ]}, not a handle object" unless defined \$got;
+      my \$want = opaque_address(test_handle_peer_opaque(test_handle_first_opaque()));
+      return "test_handle_peer(A) returned address \$got (expected \$want)" unless \$got == \$want;
+      my \$value = test_handle_value(\$r);
+      return "test_handle_peer(A) returned a handle with value \$value (expected 22)" unless \$value == 22;
+      my \$back = handle_address(test_handle_peer(\$r));
+      return "test_handle_peer(B) did not return A" unless defined \$back && \$back == handle_address(\$handle);
+      $refuses_non_objects;
+      undef;
+    },
+  },
+  {
+    # a handle with a string, an integer and an output pointer, so changes to
+    # general marshalling are measured, not only trivial signatures; $out is
+    # reset every iteration, as in case 06
+    name  => '35 opaque handle in a mixed signature (baseline for 36)',
+    needs => [qw( test_handle_first_opaque test_handle_mixed_opaque )],
+    setup => 'my $ptr = test_handle_first_opaque();',
+    code  => 'my $out = 0; my $result = test_handle_mixed_opaque($ptr, "hello", 7, \$out);',
+    check => q{
+      my $out = 0;
+      my $r = test_handle_mixed_opaque($ptr, "hello", 7, \$out);
+      return undef if $r == 5 && $out == 1107;
+      "test_handle_mixed_opaque(A, 'hello', 7) returned $r and wrote $out (expected 5 and 1107)";
+    },
+  },
+  {
+    name  => '36 object handle in a mixed signature',
+    needs => [qw( test_handle_first test_handle_mixed test_handle_value handle_address )],
+    setup => 'my $handle = test_handle_first();',
+    code  => 'my $out = 0; my $result = test_handle_mixed($handle, "hello", 7, \$out);',
+    check => qq{
+      my \$out = 0;
+      my \$r = test_handle_mixed(\$handle, "hello", 7, \\\$out);
+      return "test_handle_mixed(A, 'hello', 7) returned \$r and wrote \$out (expected 5 and 1107)"
+        unless \$r == 5 && \$out == 1107;
+      my \$bad = eval { test_handle_mixed(handle_address(\$handle), "hello", 7, \\\$out) };
+      return "test_handle_mixed accepted the unblessed address of a handle (returned \$bad)" unless \$@;
+      undef;
+    },
+  },
+);
+
+# Pairs of cases whose difference the benchmark reports per call:
+# [ case, baseline, what the difference measures ]
+our @DIFFERENCES = (
+  [ '29', '28', 'object argument conversion' ],
+  [ '30', '29', 'method dispatch' ],
+  [ '32', '31', 'object return conversion and destruction' ],
+  [ '34', '33', 'object round trip conversion' ],
+  [ '36', '35', 'object conversion in a mixed signature' ],
+);
+
 our @CASES = (
   {
     name  => '01 single integer argument and return',
@@ -215,6 +402,7 @@ our @CASES = (
     code  => 'my $result = test_callback($callback, 20);',
     check => 'my $r = test_callback($callback, 20); $r == 41 ? undef : "test_callback(x2, 20) returned $r"',
   },
+  @handle_cases,
 );
 
 # Load FFI::Performance::$type into its own package and return that package.

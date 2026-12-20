@@ -85,19 +85,28 @@ sub bind
     # integer as sint32.  make_varargs coerces the values to SInt64.
     test_varargs     => [ [ $Int, Affix::VarArgs([Affix::SInt64()]) ] => Affix::SInt64() ],
     test_callback    => [ [ Affix::Callback([ [$Int] => $Int ]), $Int ] => $Int ],
+    # opaque baselines of the handle cases (28, 31, 33 and 35); see below
+    test_handle_value_opaque => [ [ $Opaque ]        => Affix::SInt32() ],
+    test_handle_first_opaque => [ []                 => $Opaque ],
+    test_handle_peer_opaque  => [ [ $Opaque ]        => $Opaque ],
+    test_handle_mixed_opaque => [ [ $Opaque, $String, Affix::SInt32(), Affix::Pointer([Affix::SInt32()]) ] => Affix::SInt32() ],
   );
+
+  # Perl name => native function, where they differ
+  my %native = map { ("test_handle_${_}_opaque" => "test_handle_$_") } qw( value first peer mixed );
 
   require FFI::Platypus;
   my $ffi = FFI::Platypus->new( api => 2, lib => [$lib] );
 
   foreach my $name (sort keys %sig)
   {
-    Affix::affix($lib, [ $name => "${pkg}::$name" ], @{ $sig{$name} });
+    my $native = $native{$name} // $name;
+    Affix::affix($lib, [ $native => "${pkg}::$name" ], @{ $sig{$name} });
 
     # A specialized XSUB stores the native function address in CvXSUBANY;
     # the generic dispatch path stores its Affix struct there instead.
     my $any = B::svref_2object(\&{"${pkg}::$name"})->XSUBANY;
-    $DISPATCH{$name} = $any == $ffi->find_symbol($name) ? 'fast' : 'generic';
+    $DISPATCH{$name} = $any == $ffi->find_symbol($native) ? 'fast' : 'generic';
   }
 }
 
@@ -112,7 +121,16 @@ our @FUNCTIONS = qw(
   test_opaque_new test_opaque
   test_point_ptr test_point_val test_point_ret
   test_varargs test_callback
+  test_handle_value_opaque test_handle_first_opaque test_handle_peer_opaque test_handle_mixed_opaque
 );
+
+# Affix v1.4.4 has no equivalent of object(Class): a pointer it returns is
+# its own magical pointer reference (a reference to a scalar with ext
+# magic), which it cannot bless into a user's class.  So only the opaque
+# baselines of the handle cases are bound, and the object cases (29, 30, 32,
+# 34 and 36) are reported as unsupported.  Note that the Affix baselines
+# already create that magical reference for each returned pointer, where
+# Platypus and XS return a plain integer.
 
 our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs );
 

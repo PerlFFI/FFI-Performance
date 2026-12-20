@@ -14,11 +14,14 @@ our @EXPORT = qw(
   test_float test_double test_double_pair test_mixed test_int6
   test_opaque_new test_opaque
   test_callback
+  test_handle_value_opaque test_handle_first_opaque test_handle_peer_opaque
   make_callback opaque_address
 );
 
 # FFI::Raw has no record or variadic support, so test_point_* and
-# test_varargs are not provided.
+# test_varargs are not provided.  It has no equivalent of object(Class) and
+# no write-back through pointers, so of the handle cases only the opaque
+# baselines 28, 31 and 33 are provided.
 
 my $lib = find_lib lib => 'foo', libpath => 'foo';
 
@@ -78,11 +81,17 @@ sub test3 { $test3->call(@_) }
     test_opaque_new  => [ FFI::Raw::ptr ],
     test_opaque      => [ FFI::Raw::ptr, FFI::Raw::ptr ],
     test_callback    => [ FFI::Raw::int, FFI::Raw::ptr, FFI::Raw::int ],
+    test_handle_value_opaque => [ FFI::Raw::int, FFI::Raw::ptr ],
+    test_handle_first_opaque => [ FFI::Raw::ptr ],
+    test_handle_peer_opaque  => [ FFI::Raw::ptr, FFI::Raw::ptr ],
   );
+
+  # Perl name => native function, where they differ
+  my %native = map { ("test_handle_${_}_opaque" => "test_handle_$_") } qw( value first peer );
 
   foreach my $name (sort keys %signatures)
   {
-    my $function = FFI::Raw->new($lib, $name, @{ $signatures{$name} });
+    my $function = FFI::Raw->new($lib, $native{$name} // $name, @{ $signatures{$name} });
     no strict 'refs';
     *{$name} = sub { $function->call(@_) };
   }
