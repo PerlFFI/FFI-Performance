@@ -98,6 +98,44 @@ foreach my $test (sort keys %results)
   cmpthese($results);
 }
 
+# Per-call differences between pairs of cases (FFI::Performance::Cases
+# @DIFFERENCES), such as an object(Class) case and its raw opaque baseline,
+# for each implementation that ran both.  Times are CPU time per call, with
+# Benchmark's empty-loop time already subtracted.  A difference is marked
+# unreliable when either measurement is, as in the per-case report.
+{
+  my %by_number = map { /^(\d+)/ ? ($1 => $_) : () } keys %results;
+  my $per_call = sub { $_[0]->cpu_a / $_[0]->iters * 1e9 };
+  my @report;
+  foreach my $difference (@FFI::Performance::Cases::DIFFERENCES)
+  {
+    my($case, $baseline, $what) = @$difference;
+    my($c, $b) = @by_number{$case, $baseline};
+    next unless $c && $b;
+    my @types = grep { $results{$b}->{$_} } sort keys %{ $results{$c} };
+    next unless @types;
+    push @report, '', "  $case - $baseline: $what";
+    foreach my $type (@types)
+    {
+      my @r = ($results{$c}->{$type}, $results{$b}->{$type});
+      my($tc, $tb) = map { $per_call->($_) } @r;
+      push @report, sprintf "    %-15s %8.1f ns - %8.1f ns = %+8.1f ns", "$type:", $tc, $tb, $tc - $tb;
+      # a difference of two measurements is noisier than either of them
+      push @report, "                    (unreliable: too few iterations for a reliable count of "
+                  . join(' and ', map { $_->[0] } grep { $_->[1]->cpu_a < 0.4 } [ $case => $r[0] ], [ $baseline => $r[1] ]) . ")"
+        if grep { $_->cpu_a < 0.4 } @r;
+    }
+  }
+  if(@report)
+  {
+    say '';
+    say '## Differences ##';
+    say '';
+    say '  CPU time per call: case - baseline';
+    say for @report;
+  }
+}
+
 # The FFI modules each implementation actually loaded, so a run can be
 # attributed to the right versions (and a change mid-run is visible).
 if(%versions)

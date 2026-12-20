@@ -36,6 +36,10 @@ subtest 'all good' => sub {
   my($exit, $out) = bench('FakeGood');
   is $exit, 0, 'exit 0';
   like $out, qr/^## 06 writable pointer to integer test/m, 'writable pointer case ran';
+  like $out, qr/^## 30 object handle argument, method call ##/m, 'method call case ran';
+  like $out, qr/^## Differences ##\n\n  CPU time per call: case - baseline\n\n  29 - 28: object argument conversion\n    FakeGood: +[-\d.]+ ns - +[-\d.]+ ns = +[-+\d.]+ ns\n +\(unreliable: too few iterations for a reliable count of 29 and 28\)$/m,
+    'difference from the baseline reported, and marked unreliable';
+  like $out, qr/^  30 - 29: method dispatch$/m, 'method dispatch difference reported';
   unlike $out, qr/INCOMPLETE|Unsupported|Not available/, 'nothing to report';
 };
 
@@ -72,6 +76,14 @@ foreach my $case (
   [ FakeSwappedRecord        => qr/23 record passed by pointer: test_point_ptr\(\{3, 4\}\) returned 403 \(expected 304\)/ ],
   [ FakeAliasedRecord        => qr/25 record returned by value: test_point_ret\(5, 6\) then \(7, 8\) gave \{7 8\} and \{7 8\}/ ],
   [ FakeTruncatedVarargs     => qr/26 variadic function: .* returned 1705032704 \(expected 6000000000\)/ ],
+  [ FakeUncheckedHandle      => qr/29 object handle argument: test_handle_value accepted the unblessed address of a handle \(returned 11\); object\(Class\) must refuse it/ ],
+  [ FakeHandleMethodWrapper  => qr/30 object handle argument, method call: the value method is not the same function as test_handle_value/ ],
+  [ FakeSharedHandleObject   => qr/32 object handle return: test_handle_first returned the same object twice/ ],
+  [ FakeUncheckedPeer        => qr/34 object handle round trip: test_handle_peer accepted the unblessed address of a handle \(returned FFI::Performance::FakeGood::Handle=SCALAR\(0x[0-9a-f]+\)\); object\(Class\) must refuse it/ ],
+  [ FakeCachedPeerObject     => qr/34 object handle round trip: test_handle_peer\(A\) returned the same object twice/ ],
+  [ FakeMutatedPeerObjects   => qr/34 object handle round trip: an object test_handle_peer\(A\) returned changed to address \d+ after later calls \(expected \d+\)/ ],
+  [ FakeMixedAnyObject       => qr/36 object handle in a mixed signature: test_handle_mixed accepted an object of another class of a handle \(returned 5\); object\(Class\) must refuse it/ ],
+  [ FakeHandleLostOutput     => qr/36 object handle in a mixed signature: test_handle_mixed\(A, 'hello', 7\) returned 5 and wrote 0 \(expected 5 and 1107\)/ ],
 )
 {
   my($type, $reason) = @$case;

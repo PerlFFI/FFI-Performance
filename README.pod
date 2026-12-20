@@ -113,6 +113,71 @@ very unlikely to pass.
 
 A native function that calls a Perl callback once per call.
 
+=item Cases 28-36
+
+Native handles, for L<FFI::Platypus>'s C<object(Class)> type, each object
+case next to a raw C<opaque> baseline that calls the same native function:
+
+=over 4
+
+=item 28 and 29: argument
+
+An existing handle passed to C<int32_t test_handle_value(handle)>, as an
+opaque pointer (28) and as an object (29).
+
+=item 30: argument, method call
+
+The same function as case 29, called as a method: C<< $handle->value >>
+instead of C<test_handle_value($handle)>.  The direct and method calls must
+run the same function, not a wrapper, and the check confirms it.
+
+=item 31 and 32: return
+
+C<test_handle_first()>, which returns an existing handle, as an opaque
+pointer (31) and as a new object on each call (32).
+
+=item 33 and 34: round trip
+
+C<test_handle_peer(handle)>, which takes a handle and returns another one.
+
+=item 35 and 36: mixed signature
+
+C<test_handle_mixed(handle, string, int32_t, int32_t *out)>, a handle with a
+string, an integer and an output pointer, so that changes to general
+marshalling are measured and not only trivial signatures.
+
+=back
+
+In the fixture two static handles, A (value 11) and B (value 22), point at
+each other: nothing is allocated or freed, and returned handles are always
+valid.  The input handle or object is created once, outside the timed code.
+The timed code includes converting the arguments and the return value and,
+in the return cases, freeing the previous iteration's object, but no native
+free: the handles are borrowed, so the handle classes have no C<DESTROY>
+method.
+
+An object is what C<object(Class)> makes: a reference to the address,
+blessed into the implementation's handle class.  The object functions are
+methods of that class (for example C<FFI::Performance::XS::Handle::value>),
+exported under the same C<test_handle_> names, the same functions and not
+wrappers.  An object argument must be an object of the handle class or a
+subclass; each object argument case checks that the function it times
+refuses an unblessed address and an object of another class, so a raw
+opaque binding is not passed off as an object conversion.  The return and
+round trip cases keep two returned objects and check that they are
+distinct and still wrap the right handle after later calls, so an object
+cached or reused between calls is caught.  XS uses the same representation and checks as the
+stock C<T_PTROBJ> typemap.
+
+At the end the benchmark reports, for each implementation that ran both
+cases of a pair, the difference in CPU time per call: 29 - 28 for object
+argument conversion, 30 - 29 for method dispatch, 32 - 31 for object return
+conversion and destruction, 34 - 33 for a round trip and 36 - 35 for a
+mixed signature.  A difference of two measurements is noisier than
+either, so it is marked unreliable when either case ran for too little CPU
+time, as the per-case report does.  The direct-call cases are the baseline for FFI-specific
+optimizations; the method call is representative of idiomatic use.
+
 =back
 
 Integer results are compared as exact decimal strings, so a 64-bit integer
@@ -159,15 +224,24 @@ Not every implementation supports every case:
 
 =over 4
 
-=item XS, PlatypusAttach, PlatypusCall, Affix, AffixNoFast
+=item XS, PlatypusAttach, PlatypusCall
 
 All cases.
+
+=item Affix, AffixNoFast
+
+All cases except the object cases 29, 30, 32, 34 and 36.  Affix v1.4.4 has
+no equivalent of C<object(Class)>: a pointer it returns is its own magical
+pointer reference, which it cannot bless into another class.  Note that its
+opaque baselines already create that reference for each returned pointer,
+where Platypus and XS return a plain integer.
 
 =item Inline
 
 Cases 01-03 and 07-22: the signatures that Inline can wrap automatically.
-Records, variadic functions and callbacks would need hand-written glue,
-which is what XS already measures.
+Records, variadic functions, callbacks and the native handles of cases
+28-36 would need hand-written glue or typemaps, which is what XS already
+measures.
 
 =item XS and Inline with 32-bit Perl integers
 
@@ -177,8 +251,11 @@ case 26.
 
 =item Raw
 
-Cases 01-03, 07-22 and 27.  FFI::Raw has no support for records or variadic
-functions, and the original pointer cases were never written for it.
+Cases 01-03, 07-22, 27, 28, 31 and 33.  FFI::Raw has no support for records
+or variadic functions, and the original pointer cases were never written
+for it.  It has no equivalent of C<object(Class)> and no write-back through
+pointers, so of the handle cases only the opaque baselines without an
+output pointer run.
 
 =item OO
 

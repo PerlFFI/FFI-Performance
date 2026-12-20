@@ -43,4 +43,11 @@ int64_t test_varargs(int count, ...);
 typedef int (*test_callback_t)(int);
 int test_callback(test_callback_t, int);
 
+/* an opaque native handle, wrapped by object(Class) in Perl */
+typedef struct test_handle test_handle_t;
+test_handle_t *test_handle_first(void);
+int32_t        test_handle_value(const test_handle_t *);
+test_handle_t *test_handle_peer(const test_handle_t *);
+int32_t        test_handle_mixed(const test_handle_t *, const char *, int32_t, int32_t *);
+
 #endif
