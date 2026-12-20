@@ -1,0 +1,142 @@
+use strict;
+use warnings;
+use Test::More;
+use Cwd qw( abs_path );
+use ExtUtils::Manifest qw( maniread manicopy );
+use File::Temp qw( tempdir );
+use Config;
+
+# Incremental builds of the native fixture in foo/ (see My::LibFoo and
+# My::ModuleBuild): builds a copy of the distribution in a temporary
+# directory, then changes it and checks that ./Build, without a clean,
+# rebuilds what changed and nothing else.  It compiles the distribution
+# several times, so it only runs when FFI_PERFORMANCE_TEST_BUILD is set.
+
+plan skip_all => 'set FFI_PERFORMANCE_TEST_BUILD=1 to test incremental builds of the native fixture'
+  unless $ENV{FFI_PERFORMANCE_TEST_BUILD};
+plan skip_all => 'the static fixture library is not built on MSWin32'
+  if $^O eq 'MSWin32';
+
+my $src = abs_path('.');
+my $dir = tempdir( CLEANUP => 1 );
+$ExtUtils::Manifest::Verbose = 0;
+manicopy(maniread("$src/MANIFEST"), $dir);
+chdir $dir or die "chdir $dir: $!";
+
+# the copy must be tested, not this distribution's blib
+$ENV{PERL5LIB} = join $Config{path_sep}, grep { !/\bblib\b/ } split /\Q$Config{path_sep}\E/, $ENV{PERL5LIB} // '';
+
+sub run_ok
+{
+  my($name, @cmd) = @_;
+  my $out = `@{[ join ' ', map { "'$_'" } @cmd ]} 2>&1`;
+  ok !$?, $name or diag $out;
+  $out;
+}
+
+sub build { run_ok "./Build $_[0]", $^X, 'Build' }
+
+# The fixture libraries and the XS module, whose modification times show
+# what a build rebuilt.  The shared library is named for the platform.
+sub files
+{
+  my($shared) = grep { !/\.(a|o)$/ } glob('foo/libfoo.* foo/cygfoo-*.dll');
+  my($xs) = grep { !/\.bs$/ } glob('blib/arch/auto/FFI/Performance/XS/XS.*');
+  +{ shared => $shared, static => 'foo/libfoostatic.a', xs => $xs };
+}
+sub mtimes
+{
+  my $files = files();
+  +{ map { $_ => (defined $files->{$_} && -e $files->{$_} ? (stat _)[9] : undef) } keys %$files };
+}
+
+# Edit a file and push its modification time past every build product, so
+# that the one-second resolution of modification times cannot hide it.
+sub edit
+{
+  my($file, $from, $to) = @_;
+  open my $in, '<', $file or die "$file: $!";
+  my $text = do { local $/; <$in> };
+  close $in;
+  $text =~ s/\Q$from\E/$to/ or die "$from not in $file";
+  open my $out, '>', $file or die "$file: $!";
+  print $out $text;
+  close $out;
+  my $later = time + 2;
+  utime $later, $later, $file;
+  sleep 3;
+}
+
+# test_zero() through the XS, Platypus and Inline bindings of the copy
+sub test_zero
+{
+  my %got;
+  foreach my $type (qw( XS PlatypusAttach Inline ))
+  {
+    my $out = `'$^X' -Mblib -MFFI::Performance::$type -e 'Inline->init if "$type" eq "Inline"; print test_zero()' 2>&1`;
+    $got{$type} = $? ? "error: $out" : $out;
+  }
+  \%got;
+}
+
+run_ok 'perl Build.PL', $^X, 'Build.PL';
+build('(first build)');
+my $first = mtimes();
+ok defined $first->{$_}, "$_ built" for sort keys %$first;
+is_deeply test_zero(), { XS => 42, PlatypusAttach => 42, Inline => 42 }, 'test_zero() is 42';
+
+sleep 2;
+build('(nothing changed)');
+is_deeply mtimes(), $first, 'an unchanged build rebuilds nothing';
+
+subtest 'source change' => sub {
+  edit('foo/foo.c', 'test_zero(void)                { return 42; }', 'test_zero(void)                { return 43; }');
+  my $before = mtimes();
+  build('(foo.c changed)');
+  my $after = mtimes();
+  cmp_ok $after->{$_}, '>', $before->{$_}, "$_ rebuilt" for qw( shared static xs );
+  is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding uses the new fixture';
+};
+
+subtest 'header change' => sub {
+  # a new inline function in the header, called by the XS module, so the
+  # XS module only works if it is recompiled with the new header
+  edit('foo/foo.h', '#endif', "static inline int test_header_marker(void) { return 7; }\n\n#endif");
+  edit('lib/FFI/Performance/XS.xs', "int\ntest_zero()\n", "int\ntest_header_marker()\n\n\nint\ntest_zero()\n");
+  my $before = mtimes();
+  build('(foo.h changed)');
+  my $after = mtimes();
+  cmp_ok $after->{$_}, '>', $before->{$_}, "$_ rebuilt" for qw( shared static xs );
+  my $out = `'$^X' -Mblib -MFFI::Performance::XS -e 'print FFI::Performance::XS::test_header_marker()' 2>&1`;
+  is $out, 7, 'the XS module was compiled with the new header';
+
+  # only the header this time: the XS module must still be recompiled
+  edit('foo/foo.h', 'return 7;', 'return 8;');
+  build('(only foo.h changed)');
+  $out = `'$^X' -Mblib -MFFI::Performance::XS -e 'print FFI::Performance::XS::test_header_marker()' 2>&1`;
+  is $out, 8, 'a change to the header alone recompiles the XS module';
+};
+
+foreach my $missing (qw( shared static ))
+{
+  subtest "missing $missing library" => sub {
+    my $file = files()->{$missing};
+    unlink $file or die "unlink $file: $!";
+    sleep 2;
+    build("($file removed)");
+    ok -e $file, "$file rebuilt";
+    is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
+  };
+}
+
+subtest clean => sub {
+  my $files = files();
+  run_ok './Build clean', $^X, 'Build', 'clean';
+  ok !-e $files->{$_}, "$files->{$_} removed" for qw( shared static );
+  run_ok 'perl Build.PL', $^X, 'Build.PL';
+  build('(after clean)');
+  is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding works after a clean build';
+};
+
+chdir '/';
+done_testing;
