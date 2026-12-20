@@ -40,11 +40,14 @@ t/impl_raw.t
 t/impl_xs.t
 t/lib/FFI/Performance/FakeAliasedRecord.pm
 t/lib/FFI/Performance/FakeBroken.pm
+t/lib/FFI/Performance/FakeCachedPeerObject.pm
 t/lib/FFI/Performance/FakeCrash.pm
 t/lib/FFI/Performance/FakeGood.pm
 t/lib/FFI/Performance/FakeHandleLostOutput.pm
 t/lib/FFI/Performance/FakeHandleMethodWrapper.pm
 t/lib/FFI/Performance/FakeLostWriteBack.pm
+t/lib/FFI/Performance/FakeMixedAnyObject.pm
+t/lib/FFI/Performance/FakeMutatedPeerObjects.pm
 t/lib/FFI/Performance/FakeNoWriteBack.pm
 t/lib/FFI/Performance/FakePartialWriteBack.pm
 t/lib/FFI/Performance/FakeRoundedSint64.pm
@@ -53,6 +56,7 @@ t/lib/FFI/Performance/FakeSharedHandleObject.pm
 t/lib/FFI/Performance/FakeSwappedRecord.pm
 t/lib/FFI/Performance/FakeTruncatedVarargs.pm
 t/lib/FFI/Performance/FakeUncheckedHandle.pm
+t/lib/FFI/Performance/FakeUncheckedPeer.pm
 t/lib/FFI/Performance/FakeVoidNoop.pm
 t/lib/FFI/Performance/FakeWriteBackDies.pm
 t/lib/FFI/Performance/FakeWriteBackWrongReturn.pm

@@ -83,17 +83,25 @@ my @identity = (
 #   handle_address($obj)   the address of a handle object, or undef unless
 #                          $obj is blessed into the handle class
 
-# the object argument checks shared by the cases that pass objects: an
-# object of the right class works, and anything else is refused
-my $refuses_non_objects = q{
-  foreach my $bad ([ 'the unblessed address' => handle_address($handle) ],
-                   [ 'an object of another class' => bless(\(my $x = handle_address($handle)), 'FFI::Performance::NotAHandle') ])
-  {
-    my($what, $arg) = @$bad;
-    my $r = eval { test_handle_value($arg) };
-    return "test_handle_value accepted $what of a handle (returned $r); object(Class) must refuse it" unless $@;
-  }
-};
+# Check code that the timed binding refuses anything but a handle object:
+# both an unblessed address and an object of another class must make
+# $call die.  In $call, ARG stands for the handle argument; $name is the
+# function named in the error.
+sub refuses_non_objects
+{
+  my($name, $call) = @_;
+  $call =~ s/\bARG\b/\$arg/;
+  qq{
+    foreach my \$bad ([ 'the unblessed address' => handle_address(\$handle) ],
+                      [ 'an object of another class' => bless(\\(my \$x = handle_address(\$handle)), 'FFI::Performance::NotAHandle') ])
+    {
+      my(\$what, \$arg) = \@\$bad;
+      my \$r = eval { $call };
+      return "$name accepted \$what of a handle (returned \@{[ defined \$r ? \$r : 'undef' ]}); object(Class) must refuse it"
+        unless \$@;
+    }
+  };
+}
 
 my @handle_cases = (
   {
@@ -112,7 +120,7 @@ my @handle_cases = (
       return "test_handle_first did not return a handle object" unless defined handle_address(\$handle);
       my \$r = test_handle_value(\$handle);
       return "test_handle_value(A) returned \$r (expected 11)" unless \$r == 11;
-      $refuses_non_objects;
+      @{[ refuses_non_objects(test_handle_value => 'test_handle_value(ARG)') ]}
       undef;
     },
   },
@@ -123,13 +131,15 @@ my @handle_cases = (
     needs => [qw( test_handle_first test_handle_value handle_address )],
     setup => 'my $handle = test_handle_first();',
     code  => 'my $result = $handle->value;',
-    check => q{
-      my $method = $handle->can('value')
+    check => qq{
+      my \$method = \$handle->can('value')
         or return { unsupported => 'the handle class has no value method' };
       return "the value method is not the same function as test_handle_value"
-        unless $method == \&test_handle_value;
-      my $r = $handle->value;
-      $r == 11 ? undef : "A->value returned $r (expected 11)";
+        unless \$method == \\&test_handle_value;
+      my \$r = \$handle->value;
+      return "A->value returned \$r (expected 11)" unless \$r == 11;
+      @{[ refuses_non_objects(test_handle_value => 'test_handle_value(ARG)') ]}
+      undef;
     },
   },
   {
@@ -179,22 +189,39 @@ my @handle_cases = (
     },
   },
   {
+    # two results are kept and checked after a call in the other direction,
+    # so an object that is cached or reused between calls is caught
     name  => '34 object handle round trip',
     needs => [qw( test_handle_first test_handle_peer test_handle_value
                   test_handle_first_opaque test_handle_peer_opaque opaque_address handle_address )],
     setup => 'my $handle = test_handle_first();',
     code  => 'my $result = test_handle_peer($handle);',
     check => qq{
-      my \$r = test_handle_peer(\$handle);
-      my \$got = handle_address(\$r);
-      return "test_handle_peer(A) returned \@{[ defined \$r ? \$r : 'undef' ]}, not a handle object" unless defined \$got;
-      my \$want = opaque_address(test_handle_peer_opaque(test_handle_first_opaque()));
-      return "test_handle_peer(A) returned address \$got (expected \$want)" unless \$got == \$want;
-      my \$value = test_handle_value(\$r);
+      my \$a_address = opaque_address(test_handle_first_opaque());
+      my \$b_address = opaque_address(test_handle_peer_opaque(test_handle_first_opaque()));
+      my \$first  = test_handle_peer(\$handle);
+      my \$second = test_handle_peer(\$handle);
+      foreach my \$r (\$first, \$second)
+      {
+        my \$got = handle_address(\$r);
+        return "test_handle_peer(A) returned \@{[ defined \$r ? \$r : 'undef' ]}, not a handle object" unless defined \$got;
+        return "test_handle_peer(A) returned address \$got (expected \$b_address)" unless \$got == \$b_address;
+      }
+      return "test_handle_peer(A) returned the same object twice" if \$first == \$second;
+      my \$value = test_handle_value(\$first);
       return "test_handle_peer(A) returned a handle with value \$value (expected 22)" unless \$value == 22;
-      my \$back = handle_address(test_handle_peer(\$r));
-      return "test_handle_peer(B) did not return A" unless defined \$back && \$back == handle_address(\$handle);
-      $refuses_non_objects;
+      my \$back = test_handle_peer(\$first);
+      my \$back_address = handle_address(\$back);
+      return "test_handle_peer(B) did not return A" unless defined \$back_address && \$back_address == \$a_address;
+      return "test_handle_peer(B) returned one of the objects test_handle_peer(A) returned" if \$back == \$first || \$back == \$second;
+      foreach my \$r (\$first, \$second)
+      {
+        my \$got = handle_address(\$r);
+        my \$now = defined \$got ? "address \$got" : "\$r";
+        return "an object test_handle_peer(A) returned changed to \$now after later calls (expected \$b_address)"
+          unless defined \$got && \$got == \$b_address;
+      }
+      @{[ refuses_non_objects(test_handle_peer => 'test_handle_peer(ARG)') ]}
       undef;
     },
   },
@@ -223,8 +250,7 @@ my @handle_cases = (
       my \$r = test_handle_mixed(\$handle, "hello", 7, \\\$out);
       return "test_handle_mixed(A, 'hello', 7) returned \$r and wrote \$out (expected 5 and 1107)"
         unless \$r == 5 && \$out == 1107;
-      my \$bad = eval { test_handle_mixed(handle_address(\$handle), "hello", 7, \\\$out) };
-      return "test_handle_mixed accepted the unblessed address of a handle (returned \$bad)" unless \$@;
+      @{[ refuses_non_objects(test_handle_mixed => 'test_handle_mixed(ARG, "hello", 7, \\(my $o = 0))') ]}
       undef;
     },
   },
