@@ -1,9 +1,11 @@
 use strict;
 use warnings;
 use Test::More;
-use Cwd qw( abs_path getcwd );
-use File::Spec;
+use Cwd qw( abs_path );
 use File::Temp qw( tempdir );
+use Config;
+use lib 't/lib';
+use TestCapture qw( capture );
 
 # Runs bin/ffi-performance-benchmark against the fake implementations in
 # t/lib, to check how it reports unavailable, unsupported and failed
@@ -13,34 +15,20 @@ use File::Temp qw( tempdir );
 my $script = abs_path('bin/ffi-performance-benchmark');
 my @inc    = map { '-I' . abs_path($_) } qw( t/lib lib );
 my $empty  = tempdir( CLEANUP => 1 );
-my $tmp    = tempdir( CLEANUP => 1 );
 
-# Run the benchmark script in the empty directory with output redirected to
-# files (no fork, so this also works where fork is emulated).  Returns the
-# exit status and standard output, with standard error mixed in unless
-# separate is set, in which case standard error is returned third.
+# Run the benchmark script in the empty directory, in list form and with
+# output captured in files (no shell and no fork, so this also works on
+# native Windows).  Returns the exit status, the text of standard output
+# (with standard error mixed in unless separate is set) with CRLF line
+# endings made LF, and with separate, standard error as raw bytes.
 sub run_script
 {
   my($types, %opt) = @_;
   local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @$types;
   local $ENV{FFI_PERFORMANCE_ITERATIONS} = 10;
-  my($out_file, $err_file) = map { File::Spec->catfile($tmp, $_) } qw( stdout stderr );
-
-  open my $save_out, '>&', \*STDOUT or die "dup STDOUT: $!";
-  open my $save_err, '>&', \*STDERR or die "dup STDERR: $!";
-  open STDOUT, '>', $out_file or die "$out_file: $!";
-  if($opt{separate}) { open STDERR, '>', $err_file or die "$err_file: $!" }
-  else               { open STDERR, '>&', \*STDOUT or die "dup STDOUT: $!" }
-  my $cwd = getcwd;
-  chdir $empty or die "chdir $empty: $!";
-  system $^X, @inc, $script;
-  my $status = $?;
-  chdir $cwd or die "chdir $cwd: $!";
-  open STDOUT, '>&', $save_out or die "restore STDOUT: $!";
-  open STDERR, '>&', $save_err or die "restore STDERR: $!";
-
-  my $slurp = sub { open my $fh, '<:raw', $_[0] or die "$_[0]: $!"; local $/; <$fh> };
-  ($status >> 8, $slurp->($out_file), ($opt{separate} ? $slurp->($err_file) : ()));
+  my($status, $out, $err) = capture([ $^X, @inc, $script ], dir => $empty, separate => $opt{separate});
+  $out =~ s/\r\n/\n/g;
+  ($status >> 8, $out, ($opt{separate} ? $err : ()));
 }
 
 sub bench { run_script([ @_ ]) }
@@ -75,14 +63,42 @@ subtest 'unsupported cases' => sub {
   unlike $out, qr/INCOMPLETE/, 'not a failure';
 };
 
+my $junk = TestCapture::BINARY_JUNK;
+
+# what a noisy worker leaves in the report and on standard error
+sub check_noise
+{
+  my($out, $err, $fixture, @when) = @_;
+  # the report's line endings were normalized, so normalize the data too
+  (my $junk_text = $junk) =~ s/\r\n/\n/g;
+  unlike $out, qr/noise on/, 'no text the worker printed is in the report';
+  is index($out, $junk_text), -1, 'no binary data the worker printed is in the report';
+  unlike $out, qr/[\x00\xff\x1a]/, 'the report has no binary bytes at all';
+  foreach my $when (@when)
+  {
+    for my $stream (qw( stdout stderr ))
+    {
+      ok index($err, "$fixture: noise on $stream $when\n$junk") >= 0,
+        "what the worker printed on $stream $when reaches standard error, binary bytes intact";
+    }
+  }
+}
+
 subtest 'worker output is kept out of the results and the report' => sub {
   my($exit, $out, $err) = run_script([ 'FakeNoisy' ], separate => 1);
   is $exit, 0, 'exit 0';
   like $out, qr/^## 01 single integer argument and return ##/m, 'results reported';
-  unlike $out, qr/noise on|binary junk|\x00/, 'nothing the worker printed is in the report';
-  like $err, qr/FakeNoisy: noise on stdout while loading/, "the worker's standard output goes to standard error";
-  like $err, qr/FakeNoisy: noise on stdout from test1/, 'also from the cases';
-  like $err, qr/FakeNoisy: noise on stderr while loading/, 'and so does its standard error';
+  check_noise($out, $err, 'FakeNoisy', 'while loading', 'from test1');
+};
+
+subtest 'output from worker startup is kept out of the report' => sub {
+  # loaded by perl before any of the worker's own code runs
+  local $ENV{PERL5OPT} = join ' ', grep { defined && length } $ENV{PERL5OPT}, '-MFakeStartupNoise';
+  local $ENV{PERL5LIB} = join $Config::Config{path_sep}, abs_path('t/lib'), grep { defined && length } $ENV{PERL5LIB};
+  my($exit, $out, $err) = run_script([ 'FakeGood' ], separate => 1);
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## 01 single integer argument and return ##/m, 'results reported';
+  check_noise($out, $err, 'FakeStartupNoise', 'at worker startup');
 };
 
 subtest 'dispatch paths' => sub {
@@ -95,7 +111,9 @@ subtest 'dispatch paths' => sub {
 foreach my $case (
   [ FakeBroken => qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/ ],
   [ FakeWrong  => qr/01 single integer argument and return: test1\(22\) returned 23/ ],
-  [ FakeCrash  => qr/killed by signal 9 \(SIGKILL\)/ ],
+  # native Windows has no signals: kill KILL terminates the process with
+  # an exit status
+  [ FakeCrash  => $^O eq 'MSWin32' ? qr/worker exited with status \d+/ : qr/killed by signal 9 \(SIGKILL\)/ ],
   [ FakeExitStatus => qr/worker exited with status 3/ ],
   [ FakeExitZero   => qr/worker exited without writing results/ ],
   [ FakeLostWriteBack        => qr/06 writable pointer to integer test: no write-back: .*, but WRITEBACK is declared/ ],

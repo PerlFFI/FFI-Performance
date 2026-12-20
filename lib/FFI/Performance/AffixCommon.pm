@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use B ();
 use Cwd qw( abs_path );
+use File::Spec;
 use FFI::CheckLib qw( find_lib );
 
 # Shared loader for FFI::Performance::Affix and FFI::Performance::AffixNoFast.
@@ -32,15 +33,47 @@ sub load
   require Affix;
 
   die "loaded Affix from $INC{'Affix.pm'}, expected it under $dir"
-    unless index($INC{'Affix.pm'}, $dir) == 0;
+    unless $class->path_within($INC{'Affix.pm'}, $dir);
 
   # and exactly one Affix XS library, this variant's: the two variants
   # must never share a process
   my @xs = $class->xs_libraries;
   die "expected one Affix XS library under $dir, loaded: @{[ @xs ? join(', ', @xs) : 'none' ]}"
-    unless @xs == 1 && index($xs[0], $dir) == 0;
+    unless @xs == 1 && $class->path_within($xs[0], $dir);
 
   $VARIANT = $variant;
+}
+
+# True if $path is $dir or inside it.  Both are made canonical absolute
+# paths (symbolic links resolved, . and .. removed, the platform's
+# separators), then compared a whole directory name at a time, so a sibling
+# whose name merely starts with $dir's last name (perl5-other for perl5) is
+# outside it.  Names are compared case-insensitively where the platform's
+# file names are (File::Spec->case_tolerant).  A path that cannot be
+# resolved is not within anything.
+sub path_within
+{
+  my($class, $path, $dir) = @_;
+  my @path = _path_components($path) or return 0;
+  my @dir  = _path_components($dir)  or return 0;
+  return 0 if @path < @dir;
+  my $fold = File::Spec->case_tolerant ? sub { lc $_[0] } : sub { $_[0] };
+  foreach my $i (0 .. $#dir)
+  {
+    return 0 unless $fold->($path[$i]) eq $fold->($dir[$i]);
+  }
+  1;
+}
+
+# the volume and directory names of a path's canonical absolute form
+sub _path_components
+{
+  my($path) = @_;
+  return () unless defined $path && length $path;
+  my $abs = abs_path($path);
+  return () unless defined $abs;
+  my($volume, $dirs, $file) = File::Spec->splitpath(File::Spec->canonpath($abs));
+  ($volume, grep { length } File::Spec->splitdir($dirs), $file);
 }
 
 sub bind

@@ -5,6 +5,7 @@ use warnings;
 use Config;
 use File::Spec;
 use File::Temp qw( tempdir );
+use IO::Handle;
 use Storable qw( nstore retrieve );
 use FFI::Performance::Cases ();
 
@@ -44,8 +45,15 @@ sub run
     map { "$args[$_*2]=$args[$_*2+1]" } 0 .. $#args/2,
   );
 
+  # The worker starts with standard output already sent to standard error,
+  # so even output from perl's own startup (a module loaded through
+  # PERL5OPT, for example) never reaches this process's standard output.
+  $_->flush for \*STDOUT, \*STDERR;
+  open my $save_out, '>&', \*STDOUT or die "unable to save STDOUT: $!";
+  open STDOUT, '>&', \*STDERR or die "unable to redirect STDOUT: $!";
   system { $cmd[0] } @cmd;
   my $status = $?;
+  open STDOUT, '>&', $save_out or die "unable to restore STDOUT: $!";
 
   my $failed;
   if($status == -1)
@@ -86,7 +94,9 @@ sub main
   my($class, @argv) = @_;
 
   # Only the result file carries data to the parent: anything the
-  # implementation or its toolchain prints goes to standard error.
+  # implementation or its toolchain prints goes to standard error.  run()
+  # already starts the worker that way; this covers a worker started
+  # directly.
   open STDOUT, '>&', \*STDERR or die "unable to redirect STDOUT: $!";
 
   my %args = map { /^([^=]+)=(.*)$/s ? ($1 => $2) : die "bad worker argument: $_\n" } @argv;
@@ -215,10 +225,11 @@ The worker loads the implementation, prepares (and checks) the selected
 cases from L<FFI::Performance::Cases> and, in C<time> mode, times them.
 Timing happens only in the worker.  Its result is written with
 L<Storable>'s C<nstore> to a file named in its arguments, written whole
-and then renamed, and read back by the parent.  The worker sends its own
-standard output to standard error, so diagnostics printed by an
-implementation or its toolchain (Inline's compiler output, for example)
-never mix with the results or with the parent's report.
+and then renamed, and read back by the parent.  The worker is started with
+its standard output already sent to standard error, so diagnostics printed
+by perl's startup, an implementation or its toolchain (Inline's compiler
+output, for example) never mix with the results or with the parent's
+report.
 
 C<run> waits for the worker and returns a hash reference.  If the worker
 could not be started, was killed by a signal, exited with a non-zero

@@ -3,12 +3,17 @@ use warnings;
 use Test::More;
 use Cwd qw( abs_path );
 use FFI::Performance::Worker;
+use FFI::Performance::AffixCommon;
 
 # FFI::Performance::Worker runs each implementation in a fresh Perl process.
 # The failure and output handling are tested through the benchmark script
 # in t/benchmark.t; this tests the processes themselves.
 
 use lib 't/lib';
+use TestCapture qw( capture );
+
+# a path with / separators, for patterns
+sub slashes { (my $p = $_[0]) =~ s{\\}{/}g; $p }
 
 subtest 'each worker is a separate process' => sub {
   my %pid;
@@ -34,8 +39,8 @@ subtest 'time mode' => sub {
 
 subtest 'loaded XS libraries are reported' => sub {
   my $r = FFI::Performance::Worker->run( type => 'PlatypusAttach', mode => 'check', cases => [ 1 ] );
-  ok( (grep { m{auto/FFI/Platypus/Platypus\.[^/]+$} } @{ $r->{xs} }), 'the Platypus XS library' );
-  like $r->{versions}->[0], qr{^FFI::Platypus \S+ \(.*; XS .*auto/FFI/Platypus/Platypus\.[^/]+\)$}, 'and in its version line';
+  ok( (grep { slashes($_) =~ m{auto/FFI/Platypus/Platypus\.[^/]+$} } @{ $r->{xs} }), 'the Platypus XS library' );
+  like slashes($r->{versions}->[0]), qr{^FFI::Platypus \S+ \(.*; XS .*auto/FFI/Platypus/Platypus\.[^/]+\)$}, 'and in its version line';
 };
 
 subtest 'a worker that fails to load' => sub {
@@ -56,11 +61,13 @@ subtest 'Affix builds' => sub {
   {
     my $variant = $affix{$type};
     my $dir = abs_path("_affix/$variant");
+    my $other = abs_path("_affix/" . ($variant eq 'plain' ? 'nofast' : 'plain'));
     my $r = FFI::Performance::Worker->run( type => $type, mode => 'check', cases => [ 1 ] );
     is $r->{failed}, undef, "$type: no failure";
-    my @xs = grep { m{auto/Affix/Affix\.[^/]+$} } @{ $r->{xs} };
+    my @xs = grep { slashes($_) =~ m{auto/Affix/Affix\.[^/]+$} } @{ $r->{xs} };
     is scalar(@xs), 1, "$type: one Affix XS library loaded";
-    like $xs[0], qr{^\Q$dir\E/}, "$type: from _affix/$variant";
+    ok +FFI::Performance::AffixCommon->path_within($xs[0], $dir), "$type: from _affix/$variant";
+    ok !FFI::Performance::AffixCommon->path_within($xs[0], $other), "$type: not from the other build";
     my @fast = grep { $r->{dispatch}->{$_} eq 'fast' } keys %{ $r->{dispatch} };
     if($variant eq 'plain') { ok scalar(@fast), "$type: uses specialized XSUBs" }
     else                    { is scalar(@fast), 0, "$type: uses no specialized XSUBs" }
@@ -69,8 +76,9 @@ subtest 'Affix builds' => sub {
   is scalar(keys %pid), 2, 'in two processes';
 
   # and one process refuses to load both
-  my $out = `'$^X' @{[ map { "'-I$_'" } grep { !ref } @INC ]} -e 'require FFI::Performance::Affix; require FFI::Performance::AffixNoFast' 2>&1`;
-  isnt $?, 0, 'loading both builds in one process fails';
+  my($status, $out) = capture([ $^X, (map { "-I$_" } grep { !ref } @INC), '-e',
+                                 'require FFI::Performance::Affix; require FFI::Performance::AffixNoFast' ]);
+  isnt $status, 0, 'loading both builds in one process fails';
   like $out, qr/Affix variant plain is already loaded in this process, cannot also load nofast/, 'with the reason';
 };
 

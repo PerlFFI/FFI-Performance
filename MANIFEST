@@ -28,6 +28,7 @@ MANIFEST			This list of files
 META.json
 META.yml
 README.pod
+t/affix_paths.t
 t/benchmark.t
 t/build.t
 t/cases.t
@@ -67,6 +68,8 @@ t/lib/FFI/Performance/FakeVoidNoop.pm
 t/lib/FFI/Performance/FakeWriteBackDies.pm
 t/lib/FFI/Performance/FakeWriteBackWrongReturn.pm
 t/lib/FFI/Performance/FakeWrong.pm
+t/lib/FakeStartupNoise.pm
+t/lib/TestCapture.pm
 t/my_affix.t
 t/use.t
 t/worker.t

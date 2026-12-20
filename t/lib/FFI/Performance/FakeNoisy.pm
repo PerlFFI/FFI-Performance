@@ -1,22 +1,26 @@
 package FFI::Performance::FakeNoisy;
 
-# Fixture for t/benchmark.t and t/worker.t: like FakeGood, but prints text
-# and binary data to standard output and standard error while loading and
-# from test1, as a noisy implementation or toolchain might.
+# Fixture for t/benchmark.t: like FakeGood, but prints text and binary data
+# (TestCapture::BINARY_JUNK) to standard output and standard error while
+# loading and from test1, as a noisy implementation or toolchain might.
 
 use strict;
 use warnings;
+use TestCapture ();
 use FFI::Performance::FakeGood ();
 
-my $junk = "pst0\x04\x0b\x00\xff\xfe binary junk\n";
+sub noise
+{
+  my($when) = @_;
+  binmode $_ for \*STDOUT, \*STDERR;
+  print STDOUT "FakeNoisy: noise on stdout $when\n", TestCapture::BINARY_JUNK;
+  print STDERR "FakeNoisy: noise on stderr $when\n", TestCapture::BINARY_JUNK;
+}
 
 BEGIN {
-  binmode STDOUT;
-  binmode STDERR;
-  print STDOUT "FakeNoisy: noise on stdout while loading\n", $junk;
-  print STDERR "FakeNoisy: noise on stderr while loading\n";
+  noise('while loading');
   FFI::Performance::FakeGood->derive(__PACKAGE__,
-    test1 => sub { print STDOUT "FakeNoisy: noise on stdout from test1\n", $junk; $_[0] },
+    test1 => sub { noise('from test1'); $_[0] },
   );
 }
 
