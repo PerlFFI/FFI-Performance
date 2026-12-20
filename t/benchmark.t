@@ -3,6 +3,9 @@ use warnings;
 use Test::More;
 use Cwd qw( abs_path );
 use File::Temp qw( tempdir );
+use Config;
+use lib 't/lib';
+use TestCapture qw( capture );
 
 # Runs bin/ffi-performance-benchmark against the fake implementations in
 # t/lib, to check how it reports unavailable, unsupported and failed
@@ -13,24 +16,22 @@ my $script = abs_path('bin/ffi-performance-benchmark');
 my @inc    = map { '-I' . abs_path($_) } qw( t/lib lib );
 my $empty  = tempdir( CLEANUP => 1 );
 
-sub bench
+# Run the benchmark script in the empty directory, in list form and with
+# output captured in files (no shell and no fork, so this also works on
+# native Windows).  Returns the exit status, the text of standard output
+# (with standard error mixed in unless separate is set) with CRLF line
+# endings made LF, and with separate, standard error as raw bytes.
+sub run_script
 {
-  my(@types) = @_;
-  local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @types;
+  my($types, %opt) = @_;
+  local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @$types;
   local $ENV{FFI_PERFORMANCE_ITERATIONS} = 10;
-  my $pid = open my $fh, '-|';
-  die "fork: $!" unless defined $pid;
-  if($pid == 0)
-  {
-    open STDERR, '>&', \*STDOUT;
-    chdir $empty or die;
-    exec $^X, @inc, $script;
-    die "exec: $!";
-  }
-  my $out = do { local $/; <$fh> };
-  close $fh;
-  ($? >> 8, $out);
+  my($status, $out, $err) = capture([ $^X, @inc, $script ], dir => $empty, separate => $opt{separate});
+  $out =~ s/\r\n/\n/g;
+  ($status >> 8, $out, ($opt{separate} ? $err : ()));
 }
+
+sub bench { run_script([ @_ ]) }
 
 subtest 'all good' => sub {
   my($exit, $out) = bench('FakeGood');
@@ -62,10 +63,59 @@ subtest 'unsupported cases' => sub {
   unlike $out, qr/INCOMPLETE/, 'not a failure';
 };
 
+my $junk = TestCapture::BINARY_JUNK;
+
+# what a noisy worker leaves in the report and on standard error
+sub check_noise
+{
+  my($out, $err, $fixture, @when) = @_;
+  # the report's line endings were normalized, so normalize the data too
+  (my $junk_text = $junk) =~ s/\r\n/\n/g;
+  unlike $out, qr/noise on/, 'no text the worker printed is in the report';
+  is index($out, $junk_text), -1, 'no binary data the worker printed is in the report';
+  unlike $out, qr/[\x00\xff\x1a]/, 'the report has no binary bytes at all';
+  foreach my $when (@when)
+  {
+    for my $stream (qw( stdout stderr ))
+    {
+      ok index($err, "$fixture: noise on $stream $when\n$junk") >= 0,
+        "what the worker printed on $stream $when reaches standard error, binary bytes intact";
+    }
+  }
+}
+
+subtest 'worker output is kept out of the results and the report' => sub {
+  my($exit, $out, $err) = run_script([ 'FakeNoisy' ], separate => 1);
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## 01 single integer argument and return ##/m, 'results reported';
+  check_noise($out, $err, 'FakeNoisy', 'while loading', 'from test1');
+};
+
+subtest 'output from worker startup is kept out of the report' => sub {
+  # loaded by perl before any of the worker's own code runs
+  local $ENV{PERL5OPT} = join ' ', grep { defined && length } $ENV{PERL5OPT}, '-MFakeStartupNoise';
+  local $ENV{PERL5LIB} = join $Config::Config{path_sep}, abs_path('t/lib'), grep { defined && length } $ENV{PERL5LIB};
+  my($exit, $out, $err) = run_script([ 'FakeGood' ], separate => 1);
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## 01 single integer argument and return ##/m, 'results reported';
+  check_noise($out, $err, 'FakeStartupNoise', 'at worker startup');
+};
+
+subtest 'dispatch paths' => sub {
+  my($exit, $out) = bench('FakeDispatch');
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## Dispatch ##\n\n  FakeDispatch: specialized XSUBs: test1; generic dispatch: 2 bindings$/m,
+    'dispatch paths reported';
+};
+
 foreach my $case (
   [ FakeBroken => qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/ ],
   [ FakeWrong  => qr/01 single integer argument and return: test1\(22\) returned 23/ ],
-  [ FakeCrash  => qr/killed by signal 9 \(SIGKILL\)/ ],
+  # native Windows has no signals: kill KILL terminates the process with
+  # an exit status
+  [ FakeCrash  => $^O eq 'MSWin32' ? qr/worker exited with status \d+/ : qr/killed by signal 9 \(SIGKILL\)/ ],
+  [ FakeExitStatus => qr/worker exited with status 3/ ],
+  [ FakeExitZero   => qr/worker exited without writing results/ ],
   [ FakeLostWriteBack        => qr/06 writable pointer to integer test: no write-back: .*, but WRITEBACK is declared/ ],
   [ FakePartialWriteBack     => qr/06 writable pointer to integer test: wrong result: .* returned 9, scalars became 4 and 4 \(expected 9, 4 and 5\)/ ],
   [ FakeWriteBackWrongReturn => qr/06 writable pointer to integer test: wrong result: .* returned 10, scalars became 4 and 5 \(expected 9, 4 and 5\)/ ],

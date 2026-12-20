@@ -299,8 +299,19 @@ supporting a case, or starts failing one, is caught.
 
 =head1 RUNNING THE BENCHMARK
 
-Each implementation is loaded and timed in its own child process.  Before a
-case is timed, its result is checked.  Case 04 passes read-only referents
+Each implementation is loaded and timed, one after another, in its own
+fresh Perl process, started from the same perl with the same library paths
+(see L<FFI::Performance::Worker>).  A new process rather than C<fork> keeps
+implementations from sharing native libraries or process state, also where
+C<fork> is emulated, as on native Windows; this is required for Affix and
+AffixNoFast, two builds of the same XS library, and each of them checks that
+the only Affix XS library loaded is its own.  Timing happens only in the
+worker, which sends its results back in a file and its own output to
+standard error, so nothing it prints mixes with the results or the report.
+A worker that cannot start, is killed by a signal, exits with a non-zero
+status or exits without results is reported as a failure.
+
+Before a case is timed, its result is checked.  Case 04 passes read-only referents
 (C<\1, \2>), so nothing is written back.  Case 06 passes writable scalars,
 reset to 3 and 4 on every iteration, and requires that both are written back.
 Only a correct return with both scalars left unchanged counts as unsupported
@@ -352,8 +363,9 @@ example C<01,20-27> (default: all).
 =back
 
 The report also lists the version and path of each FFI module that each
-implementation loaded, since every implementation is loaded in its own
-process.
+implementation loaded, with the path of its XS library, since every
+implementation is loaded in its own process, and for Affix and AffixNoFast
+which bindings use a specialized XSUB and which use generic dispatch.
 
 =head1 SEE ALSO
 

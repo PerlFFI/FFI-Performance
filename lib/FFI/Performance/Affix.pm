@@ -14,6 +14,9 @@ our @EXPORT = ( @FFI::Performance::AffixCommon::FUNCTIONS, @FFI::Performance::Af
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
+# which dispatch path each binding uses, for the benchmark report
+sub dispatch { FFI::Performance::AffixCommon->dispatch }
+
 BEGIN {
   FFI::Performance::AffixCommon->load('plain');
   FFI::Performance::AffixCommon->bind(__PACKAGE__);
