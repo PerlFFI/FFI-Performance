@@ -1,7 +1,8 @@
 use strict;
 use warnings;
 use Test::More;
-use Cwd qw( abs_path );
+use Cwd qw( abs_path getcwd );
+use File::Spec;
 use File::Temp qw( tempdir );
 
 # Runs bin/ffi-performance-benchmark against the fake implementations in
@@ -12,25 +13,37 @@ use File::Temp qw( tempdir );
 my $script = abs_path('bin/ffi-performance-benchmark');
 my @inc    = map { '-I' . abs_path($_) } qw( t/lib lib );
 my $empty  = tempdir( CLEANUP => 1 );
+my $tmp    = tempdir( CLEANUP => 1 );
 
-sub bench
+# Run the benchmark script in the empty directory with output redirected to
+# files (no fork, so this also works where fork is emulated).  Returns the
+# exit status and standard output, with standard error mixed in unless
+# separate is set, in which case standard error is returned third.
+sub run_script
 {
-  my(@types) = @_;
-  local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @types;
+  my($types, %opt) = @_;
+  local $ENV{FFI_PERFORMANCE_IMPLEMENTATIONS} = join ',', @$types;
   local $ENV{FFI_PERFORMANCE_ITERATIONS} = 10;
-  my $pid = open my $fh, '-|';
-  die "fork: $!" unless defined $pid;
-  if($pid == 0)
-  {
-    open STDERR, '>&', \*STDOUT;
-    chdir $empty or die;
-    exec $^X, @inc, $script;
-    die "exec: $!";
-  }
-  my $out = do { local $/; <$fh> };
-  close $fh;
-  ($? >> 8, $out);
+  my($out_file, $err_file) = map { File::Spec->catfile($tmp, $_) } qw( stdout stderr );
+
+  open my $save_out, '>&', \*STDOUT or die "dup STDOUT: $!";
+  open my $save_err, '>&', \*STDERR or die "dup STDERR: $!";
+  open STDOUT, '>', $out_file or die "$out_file: $!";
+  if($opt{separate}) { open STDERR, '>', $err_file or die "$err_file: $!" }
+  else               { open STDERR, '>&', \*STDOUT or die "dup STDOUT: $!" }
+  my $cwd = getcwd;
+  chdir $empty or die "chdir $empty: $!";
+  system $^X, @inc, $script;
+  my $status = $?;
+  chdir $cwd or die "chdir $cwd: $!";
+  open STDOUT, '>&', $save_out or die "restore STDOUT: $!";
+  open STDERR, '>&', $save_err or die "restore STDERR: $!";
+
+  my $slurp = sub { open my $fh, '<:raw', $_[0] or die "$_[0]: $!"; local $/; <$fh> };
+  ($status >> 8, $slurp->($out_file), ($opt{separate} ? $slurp->($err_file) : ()));
 }
+
+sub bench { run_script([ @_ ]) }
 
 subtest 'all good' => sub {
   my($exit, $out) = bench('FakeGood');
@@ -62,10 +75,29 @@ subtest 'unsupported cases' => sub {
   unlike $out, qr/INCOMPLETE/, 'not a failure';
 };
 
+subtest 'worker output is kept out of the results and the report' => sub {
+  my($exit, $out, $err) = run_script([ 'FakeNoisy' ], separate => 1);
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## 01 single integer argument and return ##/m, 'results reported';
+  unlike $out, qr/noise on|binary junk|\x00/, 'nothing the worker printed is in the report';
+  like $err, qr/FakeNoisy: noise on stdout while loading/, "the worker's standard output goes to standard error";
+  like $err, qr/FakeNoisy: noise on stdout from test1/, 'also from the cases';
+  like $err, qr/FakeNoisy: noise on stderr while loading/, 'and so does its standard error';
+};
+
+subtest 'dispatch paths' => sub {
+  my($exit, $out) = bench('FakeDispatch');
+  is $exit, 0, 'exit 0';
+  like $out, qr/^## Dispatch ##\n\n  FakeDispatch: specialized XSUBs: test1; generic dispatch: 2 bindings$/m,
+    'dispatch paths reported';
+};
+
 foreach my $case (
   [ FakeBroken => qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/ ],
   [ FakeWrong  => qr/01 single integer argument and return: test1\(22\) returned 23/ ],
   [ FakeCrash  => qr/killed by signal 9 \(SIGKILL\)/ ],
+  [ FakeExitStatus => qr/worker exited with status 3/ ],
+  [ FakeExitZero   => qr/worker exited without writing results/ ],
   [ FakeLostWriteBack        => qr/06 writable pointer to integer test: no write-back: .*, but WRITEBACK is declared/ ],
   [ FakePartialWriteBack     => qr/06 writable pointer to integer test: wrong result: .* returned 9, scalars became 4 and 4 \(expected 9, 4 and 5\)/ ],
   [ FakeWriteBackWrongReturn => qr/06 writable pointer to integer test: wrong result: .* returned 10, scalars became 4 and 5 \(expected 9, 4 and 5\)/ ],

@@ -2,14 +2,15 @@ use strict;
 use warnings;
 use Test::More;
 use FFI::Performance::Cases;
-use Storable qw( nfreeze thaw );
+use FFI::Performance::Worker;
 use Config;
 
 # For each implementation, check every case in FFI::Performance::Cases
 # (without timing it) and compare which cases it supports with the
 # expected support matrix below, so that an implementation that stops
 # supporting a case, or fails one, is caught.  Each implementation is
-# checked in its own process, as in bin/ffi-performance-benchmark.
+# checked in its own Perl process (FFI::Performance::Worker), as in
+# bin/ffi-performance-benchmark.
 
 my @all       = map { /^(\d+)/ } map { $_->{name} } @FFI::Performance::Cases::CASES;
 my @original  = qw( 01 02 03 04 05 06 );
@@ -63,48 +64,11 @@ foreach my $type (sort keys %expected)
     plan skip_all => "$type not built (run ./Build affix)"
       if $optional{$type} && !-d $optional{$type};
 
-    my $got = check_in_child($type);
+    my $got = FFI::Performance::Worker->run( type => $type, mode => 'check' );
     is $got->{failed}, undef, 'no failures';
-    is_deeply [ sort keys %{ $got->{supported} } ], [ sort @{ $expected{$type} } ], 'supported cases'
-      or diag map { "  $_: $got->{unsupported}->{$_}\n" } sort keys %{ $got->{unsupported} };
+    is_deeply [ sort { $a <=> $b } keys %{ $got->{supported} } ], [ sort { $a <=> $b } map { $_ + 0 } @{ $expected{$type} } ], 'supported cases'
+      or diag map { "  $_: $got->{unsupported}->{$_}\n" } sort { $a <=> $b } keys %{ $got->{unsupported} };
   };
-}
-
-sub check_in_child
-{
-  my($type) = @_;
-
-  pipe(my $reader, my $writer) or die "pipe: $!";
-  my $pid = fork // die "fork: $!";
-
-  if($pid == 0)
-  {
-    close $reader;
-    my %result;
-    eval {
-      my $package = FFI::Performance::Cases->load($type);
-      foreach my $case (@FFI::Performance::Cases::CASES)
-      {
-        my($num) = $case->{name} =~ /^(\d+)/;
-        my $prepared = FFI::Performance::Cases->prepare($type, $package, $case);
-        if(defined $prepared->{unsupported})
-        { $result{unsupported}->{$num} = $prepared->{unsupported} }
-        else
-        { $result{supported}->{$num} = 1 }
-      }
-      1;
-    } or $result{failed} = $@;
-    print {$writer} nfreeze(\%result);
-    close $writer;
-    require POSIX;
-    POSIX::_exit(0);
-  }
-
-  close $writer;
-  my $frozen = do { local $/; <$reader> };
-  waitpid $pid, 0;
-  return { failed => "child exited with status $?" } if $? || !length $frozen;
-  thaw($frozen);
 }
 
 done_testing;

@@ -20,6 +20,7 @@ lib/FFI/Performance/PlatypusAttach.pm
 lib/FFI/Performance/PlatypusCall.pm
 lib/FFI/Performance/PlatypusCommon.pm
 lib/FFI/Performance/Raw.pm
+lib/FFI/Performance/Worker.pm
 lib/FFI/Performance/XS.pm
 lib/FFI/Performance/XS.xs
 LICENSE
@@ -43,6 +44,9 @@ t/lib/FFI/Performance/FakeAliasedRecord.pm
 t/lib/FFI/Performance/FakeBroken.pm
 t/lib/FFI/Performance/FakeCachedPeerObject.pm
 t/lib/FFI/Performance/FakeCrash.pm
+t/lib/FFI/Performance/FakeDispatch.pm
+t/lib/FFI/Performance/FakeExitStatus.pm
+t/lib/FFI/Performance/FakeExitZero.pm
 t/lib/FFI/Performance/FakeGood.pm
 t/lib/FFI/Performance/FakeHandleLostOutput.pm
 t/lib/FFI/Performance/FakeHandleMethodWrapper.pm
@@ -50,6 +54,7 @@ t/lib/FFI/Performance/FakeLostWriteBack.pm
 t/lib/FFI/Performance/FakeMixedAnyObject.pm
 t/lib/FFI/Performance/FakeMutatedPeerObjects.pm
 t/lib/FFI/Performance/FakeNoWriteBack.pm
+t/lib/FFI/Performance/FakeNoisy.pm
 t/lib/FFI/Performance/FakePartialWriteBack.pm
 t/lib/FFI/Performance/FakeRoundedSint64.pm
 t/lib/FFI/Performance/FakeRoundedUint64.pm
@@ -64,3 +69,4 @@ t/lib/FFI/Performance/FakeWriteBackWrongReturn.pm
 t/lib/FFI/Performance/FakeWrong.pm
 t/my_affix.t
 t/use.t
+t/worker.t

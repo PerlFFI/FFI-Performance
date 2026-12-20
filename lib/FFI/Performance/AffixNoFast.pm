@@ -14,6 +14,9 @@ our @EXPORT = ( @FFI::Performance::AffixCommon::FUNCTIONS, @FFI::Performance::Af
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
+# which dispatch path each binding uses, for the benchmark report
+sub dispatch { FFI::Performance::AffixCommon->dispatch }
+
 BEGIN {
   FFI::Performance::AffixCommon->load('nofast');
   FFI::Performance::AffixCommon->bind(__PACKAGE__);
@@ -188,7 +191,9 @@ them even there.
 Both this module and L<FFI::Performance::Affix> load a package called
 C<Affix>, from different builds under F<_affix/>.  They cannot be loaded in
 the same process; F<bin/ffi-performance-benchmark> runs each implementation
-in its own child process for this reason.
+in its own fresh Perl process (L<FFI::Performance::Worker>) for this
+reason, and each variant checks that the only Affix XS library loaded is
+its own.
 
 =item *
 

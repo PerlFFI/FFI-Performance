@@ -5,13 +5,14 @@ use warnings;
 use v5.10;
 use FFI::Performance;
 use FFI::Performance::Cases;
-use Benchmark qw( timeit cmpthese timestr );
-use Config;
-use Storable qw( nfreeze thaw );
+use FFI::Performance::Worker;
+use Benchmark qw( cmpthese timestr );
 
-# Each implementation is loaded and timed in its own child process.  This
-# keeps them from affecting each other, and is required for Affix and
-# AffixNoFast, which are two builds of the same Affix package.
+# Each implementation is loaded and timed, one after another, in its own
+# fresh Perl process (see FFI::Performance::Worker), started from the same
+# perl with the same library paths.  This keeps them from affecting each
+# other, and is required for Affix and AffixNoFast, which are two builds of
+# the same Affix package and XS library.  Timing happens only in the worker.
 #
 # Before a case is timed its result is checked.  At the end the run reports:
 #   - optional implementations that are not available, and why
@@ -48,11 +49,14 @@ if(my $want = $ENV{FFI_PERFORMANCE_CASES})
   die "FFI_PERFORMANCE_CASES selects no cases\n" unless @cases;
 }
 
+my %case_name = map { FFI::Performance::Worker::case_number($_) => $_->{name} } @cases;
+
 my %results;       # case name => type => Benchmark
 my %unavailable;   # type => reason
 my %unsupported;   # type => [ "case: reason" ]
 my %failed;        # type => reason
-my %versions;      # type => [ "Module version (path)" ]
+my %versions;      # type => [ "Module version (path; XS library)" ]
+my %dispatch;      # type => { function => 'fast' | 'generic' }
 
 foreach my $type (@types)
 {
@@ -62,20 +66,28 @@ foreach my $type (@types)
     next;
   }
 
-  my $child = run_child($type);
-  if(defined $child->{failed})
+  my $worker = FFI::Performance::Worker->run(
+    type       => $type,
+    mode       => 'time',
+    iterations => $iterations,
+    cases      => [ sort { $a <=> $b } keys %case_name ],
+  );
+  if(defined $worker->{failed})
   {
-    $failed{$type} = $child->{failed};
-    warn "FAILED: $type: $child->{failed}\n";
+    $failed{$type} = $worker->{failed};
+    warn "FAILED: $type: $worker->{failed}\n";
     next;
   }
 
-  foreach my $i (sort keys %{ $child->{results} })
+  foreach my $num (keys %{ $worker->{results} })
   {
-    $results{$cases[$i]->{name}}->{$type} = $child->{results}->{$i};
+    $results{$case_name{$num}}->{$type} = $worker->{results}->{$num};
   }
-  $unsupported{$type} = $child->{unsupported} if @{ $child->{unsupported} };
-  $versions{$type} = $child->{versions};
+  $unsupported{$type} = [
+    map { "$case_name{$_}: $worker->{unsupported}->{$_}" } sort { $a <=> $b } keys %{ $worker->{unsupported} }
+  ] if %{ $worker->{unsupported} };
+  $versions{$type} = $worker->{versions};
+  $dispatch{$type} = $worker->{dispatch} if $worker->{dispatch};
 }
 
 foreach my $test (sort keys %results)
@@ -150,6 +162,23 @@ if(%versions)
   }
 }
 
+# Implementations with more than one dispatch path report which one each
+# binding uses (Affix: a specialized XSUB, or generic dispatch).
+if(%dispatch)
+{
+  say '';
+  say '## Dispatch ##';
+  say '';
+  foreach my $type (sort keys %dispatch)
+  {
+    my $d = $dispatch{$type};
+    my @fast    = grep { $d->{$_} eq 'fast' } sort keys %$d;
+    my @generic = grep { $d->{$_} ne 'fast' } sort keys %$d;
+    say "  $type: specialized XSUBs: ", (@fast ? join(' ', @fast) : 'none'),
+        "; generic dispatch: @{[ scalar @generic ]} bindings";
+  }
+}
+
 if(%unavailable)
 {
   say '';
@@ -180,83 +209,4 @@ if(%failed)
   say for @report;
   say STDERR for @report;
   exit 2;
-}
-
-sub run_child
-{
-  my($type) = @_;
-
-  pipe(my $reader, my $writer) or die "pipe: $!";
-  my $pid = fork // die "fork: $!";
-
-  if($pid == 0)
-  {
-    close $reader;
-    my $results = eval { time_impl($type) } // { failed => $@ || 'unknown error' };
-    print {$writer} nfreeze($results);
-    close $writer;
-    # skip END blocks and global destruction of the FFI libraries in the child
-    require POSIX;
-    POSIX::_exit(0);
-  }
-
-  close $writer;
-  my $frozen = do { local $/; <$reader> };
-  close $reader;
-  waitpid $pid, 0;
-  my $status = $?;
-
-  if($status & 127)
-  {
-    my $signo = $status & 127;
-    my $name  = (split ' ', $Config{sig_name})[$signo] // '?';
-    return { failed => "killed by signal $signo (SIG$name)" };
-  }
-  if($status >> 8)
-  {
-    return { failed => "child exited with status @{[ $status >> 8 ]}" };
-  }
-  unless(defined $frozen && length $frozen)
-  {
-    return { failed => 'child produced no results' };
-  }
-
-  my $child = eval { thaw($frozen) };
-  return { failed => "unable to read results from child: $@" } unless ref $child eq 'HASH';
-  chomp $child->{failed} if defined $child->{failed};
-  $child;
-}
-
-sub time_impl
-{
-  my($type) = @_;
-
-  my $package = FFI::Performance::Cases->load($type);
-
-  my %results;
-  my @unsupported;
-
-  foreach my $i (0..$#cases)
-  {
-    my $case = $cases[$i];
-    my $prepared = FFI::Performance::Cases->prepare($type, $package, $case);
-    if(defined $prepared->{unsupported})
-    {
-      push @unsupported, "$case->{name}: $prepared->{unsupported}";
-      next;
-    }
-    $results{$i} = timeit($iterations, $prepared->{code});
-  }
-
-  my @versions;
-  foreach my $module (qw( FFI::Platypus Affix FFI::Raw Inline::C ))
-  {
-    (my $file = "$module.pm") =~ s{::}{/}g;
-    next unless $INC{$file};
-    no strict 'refs';
-    my $version = ${"${module}::VERSION"} // 'unknown';
-    push @versions, "$module $version ($INC{$file})";
-  }
-
-  return { results => \%results, unsupported => \@unsupported, versions => \@versions };
 }

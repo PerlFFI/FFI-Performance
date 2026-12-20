@@ -1,0 +1,264 @@
+package FFI::Performance::Worker;
+
+use strict;
+use warnings;
+use Config;
+use File::Spec;
+use File::Temp qw( tempdir );
+use Storable qw( nstore retrieve );
+use FFI::Performance::Cases ();
+
+# Runs one benchmark implementation in a fresh Perl process.  See the POD.
+
+our $VERSION = '0.01';
+
+# The modules whose versions, paths and XS libraries the report lists.
+our @REPORTED_MODULES = qw( FFI::Platypus Affix FFI::Raw Inline::C );
+
+#
+# parent side
+#
+
+sub run
+{
+  my($class, %args) = @_;
+
+  defined $args{$_} or die "FFI::Performance::Worker->run: no $_" for qw( type mode );
+  my $dir    = tempdir( CLEANUP => 1 );
+  my $result = File::Spec->catfile($dir, 'result');
+
+  my @args = (
+    type   => $args{type},
+    mode   => $args{mode},
+    result => $result,
+    (defined $args{iterations} ? (iterations => $args{iterations}) : ()),
+    (defined $args{cases}      ? (cases => join(',', @{ $args{cases} })) : ()),
+  );
+
+  my @cmd = (
+    $^X,
+    (map { "-I$_" } grep { !ref } @INC),
+    '-MFFI::Performance::Worker',
+    '-e', 'FFI::Performance::Worker->main(@ARGV)',
+    '--',
+    map { "$args[$_*2]=$args[$_*2+1]" } 0 .. $#args/2,
+  );
+
+  system { $cmd[0] } @cmd;
+  my $status = $?;
+
+  my $failed;
+  if($status == -1)
+  {
+    $failed = "unable to start $^X: $!";
+  }
+  elsif($status & 127)
+  {
+    my $signo = $status & 127;
+    my $name  = (split ' ', $Config{sig_name} // '')[$signo] // '?';
+    $failed = "killed by signal $signo (SIG$name)";
+  }
+  elsif($status >> 8)
+  {
+    $failed = "worker exited with status @{[ $status >> 8 ]}";
+  }
+  elsif(!-e $result)
+  {
+    $failed = 'worker exited without writing results';
+  }
+  return { failed => $failed } if defined $failed;
+
+  # the results are Benchmark objects
+  require Benchmark if $args{mode} eq 'time';
+  my $data = eval { retrieve($result) };
+  return { failed => "unable to read results from worker: @{[ $@ || 'not a hash' ]}" }
+    unless ref $data eq 'HASH';
+  chomp $data->{failed} if defined $data->{failed};
+  $data;
+}
+
+#
+# worker side
+#
+
+sub main
+{
+  my($class, @argv) = @_;
+
+  # Only the result file carries data to the parent: anything the
+  # implementation or its toolchain prints goes to standard error.
+  open STDOUT, '>&', \*STDERR or die "unable to redirect STDOUT: $!";
+
+  my %args = map { /^([^=]+)=(.*)$/s ? ($1 => $2) : die "bad worker argument: $_\n" } @argv;
+  die "no result file\n" unless defined $args{result};
+
+  my $data = eval { $class->work(%args) } // { failed => $@ || 'unknown error' };
+  $data->{pid} = $$;
+
+  # written whole, then renamed, so the parent never reads a partial file
+  my $tmp = "$args{result}.tmp";
+  nstore($data, $tmp) or die "unable to write $tmp\n";
+  rename $tmp, $args{result} or die "unable to rename $tmp: $!\n";
+  exit 0;
+}
+
+sub work
+{
+  my($class, %args) = @_;
+
+  my $mode = $args{mode} // '';
+  die "bad mode: $mode\n" unless $mode =~ /^(time|check)$/;
+
+  my @cases = @FFI::Performance::Cases::CASES;
+  if(defined $args{cases})
+  {
+    my %want = map { $_ + 0 => 1 } split /,/, $args{cases};
+    @cases = grep { $want{ case_number($_) } } @cases;
+  }
+
+  my $type    = $args{type};
+  my $package = FFI::Performance::Cases->load($type);
+
+  my(%results, %supported, %unsupported);
+  if($mode eq 'time')
+  {
+    die "no iterations\n" unless ($args{iterations} // '') =~ /^[1-9][0-9]*$/;
+    require Benchmark;
+  }
+  foreach my $case (@cases)
+  {
+    my $num = case_number($case);
+    my $prepared = FFI::Performance::Cases->prepare($type, $package, $case);
+    if(defined $prepared->{unsupported})
+    {
+      $unsupported{$num} = $prepared->{unsupported};
+      next;
+    }
+    $supported{$num} = 1;
+    $results{$num} = Benchmark::timeit($args{iterations}, $prepared->{code}) if $mode eq 'time';
+  }
+
+  my %data = (
+    supported   => \%supported,
+    unsupported => \%unsupported,
+    versions    => [ module_versions() ],
+    xs          => [ @DynaLoader::dl_shared_objects ],
+  );
+  $data{results} = \%results if $mode eq 'time';
+  if(my $dispatch = "FFI::Performance::$type"->can('dispatch'))
+  {
+    $data{dispatch} = { $dispatch->() };
+  }
+  \%data;
+}
+
+# the number a case's name starts with, as a number
+sub case_number { my($num) = $_[0]->{name} =~ /^(\d+)/; $num + 0 }
+
+# "Module version (path; XS library)" for each reported module loaded here
+sub module_versions
+{
+  my @versions;
+  foreach my $module (@REPORTED_MODULES)
+  {
+    (my $file = "$module.pm") =~ s{::}{/}g;
+    next unless $INC{$file};
+    no strict 'refs';
+    my $version = ${"${module}::VERSION"} // 'unknown';
+    my $where = join '; ', $INC{$file}, map { "XS $_" } xs_libraries($module);
+    push @versions, "$module $version ($where)";
+  }
+  @versions;
+}
+
+# the XS libraries loaded in this process for $module
+sub xs_libraries
+{
+  my($module) = @_;
+  my @parts = split /::/, $module;
+  my $tail  = join '/', 'auto', @parts, $parts[-1];
+  grep { my $f = $_; $f =~ s{\\}{/}g; $f =~ m{/\Q$tail\E\.[^/]+$} } @DynaLoader::dl_shared_objects;
+}
+
+1;
+
+__END__
+
+=encoding utf8
+
+=head1 NAME
+
+FFI::Performance::Worker - run a benchmark implementation in its own Perl process
+
+=head1 SYNOPSIS
+
+ use FFI::Performance::Worker;
+
+ my $result = FFI::Performance::Worker->run(
+   type       => 'PlatypusAttach',
+   mode       => 'time',          # or 'check'
+   iterations => 1_000_000,
+   cases      => [ 1, 22, 27 ],   # optional: case numbers
+ );
+
+=head1 DESCRIPTION
+
+C<bin/ffi-performance-benchmark> and F<t/cases.t> load each implementation
+in a fresh Perl process, started from the same interpreter (C<$^X>) with
+the same library paths (every entry of C<@INC> passed as C<-I>), so that
+implementations never share native libraries or process state.  This
+matters most for Affix and AffixNoFast, two builds of the same Affix
+package and XS library.  A new process, rather than C<fork>, also works
+where C<fork> is emulated, as on native Windows.
+
+The worker loads the implementation, prepares (and checks) the selected
+cases from L<FFI::Performance::Cases> and, in C<time> mode, times them.
+Timing happens only in the worker.  Its result is written with
+L<Storable>'s C<nstore> to a file named in its arguments, written whole
+and then renamed, and read back by the parent.  The worker sends its own
+standard output to standard error, so diagnostics printed by an
+implementation or its toolchain (Inline's compiler output, for example)
+never mix with the results or with the parent's report.
+
+C<run> waits for the worker and returns a hash reference.  If the worker
+could not be started, was killed by a signal, exited with a non-zero
+status, or exited without writing its results, it is
+
+ { failed => $reason }
+
+Otherwise it has
+
+=over 4
+
+=item failed
+
+the error, if the implementation failed to load or a case failed its check
+
+=item supported, unsupported
+
+case number => 1, and case number => reason
+
+=item results
+
+in C<time> mode, case number => L<Benchmark> object
+
+=item versions
+
+C<"Module version (path; XS library)"> for each FFI module loaded
+
+=item xs
+
+every XS library loaded in the worker
+
+=item dispatch
+
+function => C<fast> or C<generic>, for implementations that report which
+dispatch path each binding uses (Affix and AffixNoFast)
+
+=item pid
+
+the worker's process id
+
+=back
+
+=cut

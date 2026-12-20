@@ -34,6 +34,12 @@ sub load
   die "loaded Affix from $INC{'Affix.pm'}, expected it under $dir"
     unless index($INC{'Affix.pm'}, $dir) == 0;
 
+  # and exactly one Affix XS library, this variant's: the two variants
+  # must never share a process
+  my @xs = $class->xs_libraries;
+  die "expected one Affix XS library under $dir, loaded: @{[ @xs ? join(', ', @xs) : 'none' ]}"
+    unless @xs == 1 && index($xs[0], $dir) == 0;
+
   $VARIANT = $variant;
 }
 
@@ -111,6 +117,12 @@ sub bind
 }
 
 sub dispatch { %DISPATCH }
+
+# The Affix XS libraries loaded in this process.
+sub xs_libraries
+{
+  grep { my $f = $_; $f =~ s{\\}{/}g; $f =~ m{/auto/Affix/Affix\.[^/]+$} } @DynaLoader::dl_shared_objects;
+}
 
 our @FUNCTIONS = qw(
   test1 test2 test3 test4 test5
