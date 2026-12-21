@@ -168,7 +168,7 @@ subtest 'source added and removed' => sub {
   unlink $file or die "unlink $file: $!";
   build('(foo/extra.c removed)');
   is exports('test_extra_symbol'), 0, 'the shared library no longer exports it';
-  is_deeply [ members() ], [ 'foo.o' ], 'the static library has only the remaining object';
+  is_deeply [ members() ], [ 'array.o', 'foo.o' ], 'the static library has only the remaining objects';
   ok !-e 'foo/extra.o', 'the obsolete object is removed';
   is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
 };

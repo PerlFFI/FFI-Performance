@@ -23,6 +23,8 @@ my @callback  = qw( 27 );
 my @handle_opaque = qw( 28 31 33 35 );
 my @handle_object = qw( 29 30 32 34 36 );
 my %handle_object = map { $_ => 1 } @handle_object;
+# the array cases (37-55) are in @all, for XS, Platypus and Affix; the
+# other implementations cannot pass Perl arrays as native arrays
 
 my %expected = (
   XS             => [ @all ],
@@ -50,6 +52,7 @@ if($ivsize < 8)
   my %needs_64bit = map { $_ => 1 } qw( 15 16 20 );
   $expected{Inline} = [ grep { !$needs_64bit{$_} } @{ $expected{Inline} } ];
   $needs_64bit{26} = 1;
+  $needs_64bit{46} = 1;  # sint64[]
   $expected{XS}     = [ grep { !$needs_64bit{$_} } @{ $expected{XS} } ];
 }
 

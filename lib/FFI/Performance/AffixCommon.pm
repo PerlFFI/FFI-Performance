@@ -131,8 +131,30 @@ sub bind
     test_handle_mixed_opaque => [ [ $Opaque, $String, Affix::SInt32(), Affix::Pointer([Affix::SInt32()]) ] => Affix::SInt32() ],
   );
 
+  # arrays (cases 37-55): Affix passes an array reference to a Pointer[]
+  # argument as a native array of its elements, of the array's length, and
+  # copies the elements back after the call.  It has no separate variable
+  # length array type, so test_array_sint32 (sint32[]) and
+  # test_array_sint32_ptr (sint32*) are the same binding.
+  my $Size = Affix::Size_t();
+  my $U32  = Affix::UInt32();
+  my $array = sub { [ [ Affix::Pointer([ $_[0] ]), $Size ] => $U32 ] };
+  %sig = (%sig,
+    test_array_sint32      => $array->(Affix::SInt32()),
+    test_array_sint32_ptr  => $array->(Affix::SInt32()),
+    test_array_uint32      => $array->(Affix::UInt32()),
+    test_array_uint8       => $array->(Affix::UInt8()),
+    test_array_sint64      => $array->(Affix::SInt64()),
+    test_array_double      => $array->($Double),
+    test_array_string      => $array->($String),
+    test_array_flip_sint32 => $array->(Affix::SInt32()),
+    test_array_mixed       => [ [ Affix::SInt32(), Affix::Array([ $Double, 2 ]), $String, Affix::Array([ Affix::SInt32(), 4 ]),
+                                  $Opaque, Affix::Pointer([ Affix::UInt8() ]), $Size ] => $U32 ],
+  );
+
   # Perl name => native function, where they differ
   my %native = map { ("test_handle_${_}_opaque" => "test_handle_$_") } qw( value first peer mixed );
+  $native{test_array_sint32_ptr} = 'test_array_sint32';
 
   require FFI::Platypus;
   my $ffi = FFI::Platypus->new( api => 2, lib => [$lib] );
@@ -167,6 +189,9 @@ our @FUNCTIONS = qw(
   test_point_ptr test_point_val test_point_ret
   test_varargs test_callback
   test_handle_value_opaque test_handle_first_opaque test_handle_peer_opaque test_handle_mixed_opaque
+  test_array_sint32 test_array_sint32_ptr test_array_uint32 test_array_uint8
+  test_array_sint64 test_array_double test_array_string test_array_flip_sint32
+  test_array_mixed
 );
 
 # Affix v1.4.4 has no equivalent of object(Class): a pointer it returns is

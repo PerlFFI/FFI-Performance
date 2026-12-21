@@ -38,6 +38,11 @@ subtest 'all good' => sub {
   is $exit, 0, 'exit 0';
   like $out, qr/^## 06 writable pointer to integer test/m, 'writable pointer case ran';
   like $out, qr/^## 30 object handle argument, method call ##/m, 'method call case ran';
+  like $out, qr/^## 55 array mixed signature/m, 'array cases ran';
+  like $out, qr/^## Array scaling ##\n\n  CPU time per element \(slope\) and per call \(intercept at no elements\)\n\n  sint32\[\] \(8 to 1024 elements\)\n    FakeGood: +[-\d.]+ ns per element +[-\d.]+ ns per call$/m,
+    'array scaling reported';
+  like $out, qr/^## Environment ##\n\n  perl v\S+ \(.+\), ivsize \d+, nvsize \d+$/m, 'environment reported';
+  like $out, qr/^  iterations: 10$/m, 'with the iterations';
   like $out, qr/^## Differences ##\n\n  CPU time per call: case - baseline\n\n  29 - 28: object argument conversion\n    FakeGood: +[-\d.]+ ns - +[-\d.]+ ns = +[-+\d.]+ ns\n +\(unreliable: too few iterations for a reliable count of 29 and 28\)$/m,
     'difference from the baseline reported, and marked unreliable';
   like $out, qr/^  30 - 29: method dispatch$/m, 'method dispatch difference reported';
@@ -133,6 +138,8 @@ foreach my $case (
   [ FakeCachedPeerObject     => qr/34 object handle round trip: test_handle_peer\(A\) returned the same object twice/ ],
   [ FakeMutatedPeerObjects   => qr/34 object handle round trip: an object test_handle_peer\(A\) returned changed to address \d+ after later calls \(expected \d+\)/ ],
   [ FakeMixedAnyObject       => qr/36 object handle in a mixed signature: test_handle_mixed accepted an object of another class of a handle \(returned 5\); object\(Class\) must refuse it/ ],
+  [ FakeArrayChangesInput    => qr/42 array uint32\[\], 64 elements: test_array_uint32\(uint32 x 64\) changed the array/ ],
+  [ FakeLostArrayWriteBack   => qr/52 array sint32\[\] written back, 8 elements: no array write-back: test_array_flip_sint32 left the array unchanged, but ARRAY_WRITEBACK is declared/ ],
   [ FakeHandleLostOutput     => qr/36 object handle in a mixed signature: test_handle_mixed\(A, 'hello', 7\) returned 5 and wrote 0 \(expected 5 and 1107\)/ ],
 )
 {

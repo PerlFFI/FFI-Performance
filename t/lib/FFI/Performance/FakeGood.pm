@@ -19,11 +19,17 @@ our @EXPORT = qw(
   test_handle_value test_handle_value_opaque test_handle_first test_handle_first_opaque
   test_handle_peer test_handle_peer_opaque test_handle_mixed test_handle_mixed_opaque
   handle_address
+  test_array_sint32 test_array_sint32_ptr test_array_uint32 test_array_uint8
+  test_array_sint64 test_array_double test_array_string test_array_flip_sint32
+  test_array_mixed
 );
 
 # test4 writes back through its pointers: the benchmark treats losing this
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
+
+# test_array_flip_sint32 writes its array back (cases 52-54)
+our $ARRAY_WRITEBACK = 1;
 
 sub test1 { $_[0] }
 sub test2 { $_[0] }
@@ -82,6 +88,33 @@ BEGIN {
   no strict 'refs';
   *{"test_handle_$_"} = \&{"FFI::Performance::FakeGood::Handle::$_"}
     for map { ($_, "${_}_opaque") } qw( value first peer mixed );
+}
+
+# Arrays: the checksums of foo/array.c, computed by FFI::Performance::Cases.
+require FFI::Performance::Cases;
+sub _checksum { my($kind, $a, $n) = @_; FFI::Performance::Cases::array_checksum($kind, @{$a}[0 .. $n - 1]) }
+sub test_array_sint32     { _checksum('sint32', @_) }
+sub test_array_sint32_ptr { _checksum('sint32', @_) }
+sub test_array_uint32     { _checksum('uint32', @_) }
+sub test_array_uint8      { _checksum('uint8',  @_) }
+sub test_array_sint64     { _checksum('sint64', @_) }
+sub test_array_double     { _checksum('double', @_) }
+sub test_array_string     { _checksum('string', @_) }
+sub test_array_flip_sint32
+{
+  my($a, $n) = @_;
+  my $h = _checksum('sint32', $a, $n);
+  $_ = -$_ - 1 for @{$a}[0 .. $n - 1];
+  $h;
+}
+sub test_array_mixed
+{
+  my($i, $pair, $s, $quad, $p, $bytes, $n) = @_;
+  my $h = FFI::Performance::Cases::array_checksum('sint32', $i);
+  $h = FFI::Performance::Cases::_mix_sint64($h, int($_ * 2)) for @$pair;
+  $h = FFI::Performance::Cases::_mix_string($h, $s);
+  $h = FFI::Performance::Cases::_mix($h, $_) for @$quad, (defined $p && $p == test_opaque_new() ? 1 : 2), @{$bytes}[0 .. $n - 1], $n;
+  $h;
 }
 
 sub make_point     { +{ x => $_[0], y => $_[1] } }

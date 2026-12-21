@@ -94,6 +94,60 @@ xs_handle_mixed(pTHX_ test_handle_t *h, const char *name, IV n, SV *out)
   return ret;
 }
 
+/*
+ * Arrays (cases 37-55): as a hand-written binding usually does it, each
+ * array is copied into a buffer allocated with Newx for the call, its
+ * elements read with av_fetch; only test_array_flip_sint32, whose native
+ * function writes to the array, copies the elements back.
+ */
+
+static AV *
+xs_av(pTHX_ SV *ref, const char *what)
+{
+  if(!SvROK(ref) || SvTYPE(SvRV(ref)) != SVt_PVAV)
+    croak("%s: expected an array reference", what);
+  return (AV *) SvRV(ref);
+}
+
+static SV *
+xs_av_elem(pTHX_ AV *av, SSize_t i)
+{
+  SV **sv = av_fetch(av, i, 0);
+  return sv ? *sv : &PL_sv_undef;
+}
+
+/* the array's length, which must cover the n elements the function reads */
+static SSize_t
+xs_av_count(pTHX_ AV *av, UV n, const char *what)
+{
+  SSize_t count = av_len(av) + 1;
+  if((UV) count < n)
+    croak("%s: %" UVuf " elements requested but the array has %" IVdf, what, n, (IV) count);
+  return count;
+}
+
+#define XS_ARRAY_CHECKSUM(func, ctype, conv)                          \
+  {                                                                   \
+    AV *av = xs_av(aTHX_ array, #func);                               \
+    SSize_t count = xs_av_count(aTHX_ av, n, #func);                  \
+    SSize_t i;                                                        \
+    ctype *buffer;                                                    \
+    Newx(buffer, count ? count : 1, ctype);                           \
+    for(i = 0; i < count; i++)                                        \
+    {                                                                 \
+      SV *e = xs_av_elem(aTHX_ av, i);                                \
+      buffer[i] = (ctype) conv(e);                                    \
+    }                                                                 \
+    RETVAL = func(buffer, (size_t) n);                                \
+    Safefree(buffer);                                                 \
+  }
+
+static const char *
+xs_string_or_null(pTHX_ SV *sv)
+{
+  return SvOK(sv) ? SvPV_nolen(sv) : NULL;
+}
+
 MODULE = FFI::Performance::XS   PACKAGE = FFI::Performance::XS
 
 int
@@ -535,6 +589,151 @@ test_callback(cb, x)
   CODE:
     xs_callback_sv = cb;
     RETVAL = test_callback(xs_callback_trampoline, x);
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_sint32(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_sint32, int32_t, SvIV)
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_sint32_ptr(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_sint32, int32_t, SvIV)
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_uint32(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_uint32, uint32_t, SvUV)
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_uint8(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_uint8, uint8_t, SvUV)
+  OUTPUT:
+    RETVAL
+
+
+#if IVSIZE >= 8
+
+UV
+test_array_sint64(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_sint64, int64_t, SvIV)
+  OUTPUT:
+    RETVAL
+
+#endif
+
+
+UV
+test_array_double(array, n)
+    SV *array
+    UV n
+  CODE:
+    XS_ARRAY_CHECKSUM(test_array_double, double, SvNV)
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_string(array, n)
+    SV *array
+    UV n
+  CODE:
+    {
+      AV *av = xs_av(aTHX_ array, "test_array_string");
+      SSize_t count = xs_av_count(aTHX_ av, n, "test_array_string");
+      SSize_t i;
+      const char **buffer;
+      Newx(buffer, count ? count : 1, const char *);
+      for(i = 0; i < count; i++)
+        buffer[i] = xs_string_or_null(aTHX_ xs_av_elem(aTHX_ av, i));
+      RETVAL = test_array_string(buffer, (size_t) n);
+      Safefree(buffer);
+    }
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_flip_sint32(array, n)
+    SV *array
+    UV n
+  CODE:
+    {
+      AV *av = xs_av(aTHX_ array, "test_array_flip_sint32");
+      SSize_t count = xs_av_count(aTHX_ av, n, "test_array_flip_sint32");
+      SSize_t i;
+      int32_t *buffer;
+      Newx(buffer, count ? count : 1, int32_t);
+      for(i = 0; i < count; i++)
+        buffer[i] = (int32_t) SvIV(xs_av_elem(aTHX_ av, i));
+      RETVAL = test_array_flip_sint32(buffer, (size_t) n);
+      for(i = 0; i < count; i++)
+      {
+        SV **e = av_fetch(av, i, 1);
+        if(e != NULL && !SvREADONLY(*e))
+          sv_setiv(*e, buffer[i]);
+      }
+      Safefree(buffer);
+    }
+  OUTPUT:
+    RETVAL
+
+
+UV
+test_array_mixed(a, pair, s, quad, p, bytes, nbytes)
+    IV a
+    SV *pair
+    SV *s
+    SV *quad
+    SV *p
+    SV *bytes
+    UV nbytes
+  CODE:
+    {
+      double pair_buffer[2];
+      int32_t quad_buffer[4];
+      AV *av;
+      SSize_t count, i;
+      uint8_t *byte_buffer;
+      av = xs_av(aTHX_ pair, "test_array_mixed");
+      for(i = 0; i < 2; i++)
+        pair_buffer[i] = SvNV(xs_av_elem(aTHX_ av, i));
+      av = xs_av(aTHX_ quad, "test_array_mixed");
+      for(i = 0; i < 4; i++)
+        quad_buffer[i] = (int32_t) SvIV(xs_av_elem(aTHX_ av, i));
+      av = xs_av(aTHX_ bytes, "test_array_mixed");
+      count = xs_av_count(aTHX_ av, nbytes, "test_array_mixed");
+      Newx(byte_buffer, count ? count : 1, uint8_t);
+      for(i = 0; i < count; i++)
+        byte_buffer[i] = (uint8_t) SvUV(xs_av_elem(aTHX_ av, i));
+      RETVAL = test_array_mixed((int32_t) a, pair_buffer, xs_string_or_null(aTHX_ s), quad_buffer,
+                                SvOK(p) ? INT2PTR(void *, SvIV(p)) : NULL, byte_buffer, (size_t) nbytes);
+      Safefree(byte_buffer);
+    }
   OUTPUT:
     RETVAL
 

@@ -7,6 +7,7 @@ use FFI::Performance;
 use FFI::Performance::Cases;
 use FFI::Performance::Worker;
 use Benchmark qw( cmpthese timestr );
+use Config;
 
 # Each implementation is loaded and timed, one after another, in its own
 # fresh Perl process (see FFI::Performance::Worker), started from the same
@@ -146,6 +147,73 @@ foreach my $test (sort keys %results)
     say '  CPU time per call: case - baseline';
     say for @report;
   }
+}
+
+# For each series of the same array case at several sizes (Cases
+# @ARRAY_SERIES), the CPU time per element, from the slope between the
+# smallest and largest size, and per call, the time left at no elements
+# (the call itself, converting the other arguments, allocating the native
+# buffer).  Changes to element access and conversion move the first;
+# changes to allocation or per-call overhead move the second.
+{
+  my %by_number = map { /^(\d+)/ ? ($1 + 0 => $_) : () } keys %results;
+  my @report;
+  foreach my $series (@FFI::Performance::Cases::ARRAY_SERIES)
+  {
+    my($label, $numbers) = @$series;
+    my @names = grep { defined } map { $by_number{$_} } @$numbers;
+    next unless @names >= 2;
+    my($first, $last) = @names[0, -1];
+    my %size = map { $_ => (/, (\d+) elements/ ? $1 : undef) } $first, $last;
+    next unless defined $size{$first} && defined $size{$last} && $size{$last} > $size{$first};
+    my @types = grep { $results{$first}->{$_} } sort keys %{ $results{$last} };
+    next unless @types;
+    push @report, '', "  $label ($size{$first} to $size{$last} elements)";
+    foreach my $type (@types)
+    {
+      my @r = ($results{$first}->{$type}, $results{$last}->{$type});
+      my($t0, $t1) = map { $_->cpu_a / $_->iters * 1e9 } @r;
+      my $per_element = ($t1 - $t0) / ($size{$last} - $size{$first});
+      my $per_call    = $t0 - $size{$first} * $per_element;
+      push @report, sprintf "    %-15s %8.2f ns per element %10.1f ns per call", "$type:", $per_element, $per_call;
+      push @report, "                    (unreliable: too few iterations for a reliable count)"
+        if grep { $_->cpu_a < 0.4 } @r;
+    }
+  }
+  if(@report)
+  {
+    say '';
+    say '## Array scaling ##';
+    say '';
+    say '  CPU time per element (slope) and per call (intercept at no elements)';
+    say for @report;
+  }
+}
+
+# What a comparison needs to be reproduced: the perl, the compiler and the
+# flags the fixture and XS were built with, the machine, and the run's
+# settings.  The fixture's compiler flags can be changed with CFLAGS and
+# friends at ./Build time (see README.pod), which are listed if set now.
+{
+  say '';
+  say '## Environment ##';
+  say '';
+  say "  perl $^V ($Config{archname}), ivsize $Config{ivsize}, nvsize $Config{nvsize}";
+  say "  os: $^O $Config{osvers}";
+  my $cc_version = $Config{gccversion} || $Config{ccversion} || 'unknown version';
+  say "  cc: $Config{cc} ($cc_version), optimize: $Config{optimize}";
+  if(open my $fh, '<', '/proc/cpuinfo')
+  {
+    my($cpu) = map { /^model name\s*:\s*(.*)/ ? $1 : () } <$fh>;
+    say "  cpu: $cpu" if defined $cpu;
+  }
+  if(eval { require Alien::FFI; 1 })
+  {
+    say "  libffi: @{[ Alien::FFI->version // 'unknown version' ]} (Alien::FFI $Alien::FFI::VERSION, @{[ Alien::FFI->install_type ]})";
+  }
+  say "  build environment: ", join(' ', map { "$_=$ENV{$_}" } grep { defined $ENV{$_} } qw( CC CFLAGS LD LDFLAGS )) || 'none of CC, CFLAGS, LD or LDFLAGS set';
+  say "  iterations: $iterations";
+  say "  cases: ", ($ENV{FFI_PERFORMANCE_CASES} // 'all');
 }
 
 # The FFI modules each implementation actually loaded, so a run can be

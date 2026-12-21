@@ -258,12 +258,225 @@ my @handle_cases = (
 
 # Pairs of cases whose difference the benchmark reports per call:
 # [ case, baseline, what the difference measures ]
+# Array marshalling cases (37-55): the array microbenchmarks of
+# FFI-Platypus#447.  The native functions (test_array_* in foo/array.c)
+# return an order-sensitive checksum of their input, which array_checksum
+# computes in Perl; the input data comes from array_data.  Both are
+# deterministic, so every implementation gets the same input.
+#
+# Implementations that support these cases export (the size is a size_t):
+#
+#   test_array_sint32($aref, $n)      sint32[] (variable length)
+#   test_array_sint32_ptr($aref, $n)  the same native function, sint32*
+#   test_array_uint32, test_array_uint8, test_array_sint64,
+#   test_array_double, test_array_string   (string[])
+#   test_array_flip_sint32($aref, $n) sint32[], written back: each element
+#                                     becomes its bitwise complement
+#   test_array_mixed($i, $pair, $str, $quad, $ptr, $bytes, $n)
+#     (sint32, double[2], string, sint32[4], opaque, uint8[], size_t)
+#
+# The arrays are made once, in setup.  An implementation may copy the
+# elements back after the call (FFI::Platypus does, for every array
+# argument), so the checks also require the array to be unchanged.  Copying
+# back turns integer elements of a double[] into doubles, so the integer
+# case (50) and its baseline (49) copy the array in the timed code, the
+# same way, every call.  The write-back cases flip the elements, so calls
+# alternate between the input and its complement and never accumulate.
+
+# the checksum of foo/array.c, in exact arithmetic
+my $two32 = 4294967296;
+sub _mix { ($_[0] * 31 + ($_[1] % $two32)) % $two32 }
+sub _mix_sint64
+{
+  my($h, $x) = @_;
+  require POSIX;
+  my $low  = $x % $two32;
+  my $high = POSIX::floor($x / $two32) % $two32;
+  _mix($h, $low ^ $high);
+}
+sub _mix_string
+{
+  my($h, $s) = @_;
+  return _mix($h, 0xffffffff) unless defined $s;
+  $h = _mix($h, $_) for unpack 'C*', $s;
+  _mix($h, 0x100);
+}
+
+# array_checksum($kind, @values): what test_array_$kind returns for @values
+sub array_checksum
+{
+  my($kind, @values) = @_;
+  my $h = 0;
+  foreach my $v (@values)
+  {
+    $h = $kind eq 'sint64' ? _mix_sint64($h, $v)
+       : $kind eq 'double' ? _mix_sint64($h, int($v * 2))
+       : $kind eq 'string' ? _mix_string($h, $v)
+       :                     _mix($h, $v);
+  }
+  $h;
+}
+
+# array_data($kind, $n): an array reference of $n deterministic elements,
+# covering each type's range (negative values, values above 2**31 for
+# uint32, above 2**32 for sint64, ...).  double are multiples of 0.5 and
+# stored as doubles; double_int are integers (for a double[]).
+sub array_data
+{
+  my($kind, $n) = @_;
+  my @data = map {
+    my $i = $_;
+      $kind eq 'sint32'     ? (($i * 2654435761 + 12345) % $two32) - 2147483648
+    : $kind eq 'uint32'     ? ($i * 2654435761 + 7) % $two32
+    : $kind eq 'uint8'      ? ($i * 151 + 17) % 256
+    : $kind eq 'sint64'     ? ($i % 2 ? -1 : 1) * (2199023255552 + ($i * 1000003 + 1) * 4099)
+    : $kind eq 'double'     ? ($i - $n / 2) * 1.5 + 0.5
+    : $kind eq 'double_int' ? $i * 7 - $n
+    : $kind eq 'string'     ? "item-$i-" . ('x' x ($i % 5))
+    : die "unknown array kind $kind";
+  } 0 .. $n - 1;
+  \@data;
+}
+
+# the complement of each sint32 element, as test_array_flip_sint32 writes
+sub array_flipped { [ map { -$_ - 1 } @{ $_[0] } ] }
+
+# check code: the result, and the array left as it was
+sub _array_read_check
+{
+  my($call, $kind, $label) = @_;
+  qq{
+    my \@before = \@\$data;
+    my \$r = $call;
+    my \$want = FFI::Performance::Cases::array_checksum('$kind', \@before);
+    return "$label returned \$r (expected \$want)" unless defined \$r && \$r == \$want;
+    return "$label changed the array" unless "\@\$data" eq "\@before";
+    undef;
+  };
+}
+
+my @array_read = (
+  # number, label, function, data kind, n
+  [ 37, 'sint32[]', 'test_array_sint32', 'sint32',   8 ],
+  [ 38, 'sint32[]', 'test_array_sint32', 'sint32',  64 ],
+  [ 39, 'sint32[]', 'test_array_sint32', 'sint32', 256 ],
+  [ 40, 'sint32[]', 'test_array_sint32', 'sint32', 1024 ],
+  [ 41, 'sint32*',  'test_array_sint32_ptr', 'sint32', 64 ],
+  [ 42, 'uint32[]', 'test_array_uint32', 'uint32',  64 ],
+  [ 43, 'uint32[]', 'test_array_uint32', 'uint32', 256 ],
+  [ 44, 'uint8[]',  'test_array_uint8',  'uint8',  256 ],
+  [ 45, 'uint8[]',  'test_array_uint8',  'uint8', 1024 ],
+  [ 46, 'sint64[]', 'test_array_sint64', 'sint64', 256 ],
+  [ 47, 'double[]', 'test_array_double', 'double',  64 ],
+  [ 48, 'double[]', 'test_array_double', 'double', 256 ],
+);
+
+my @array_cases = (
+  (map {
+    my($num, $label, $f, $kind, $n) = @$_;
+    {
+      name  => "$num array $label, $n elements",
+      needs => [$f],
+      setup => "my \$data = FFI::Performance::Cases::array_data('$kind', $n);",
+      code  => "my \$result = $f(\$data, $n);",
+      check => _array_read_check("$f(\$data, $n)", $kind, "$f($kind x $n)"),
+    };
+  } @array_read),
+  (map {
+    my($num, $label, $kind) = @$_;
+    {
+      name  => "$num array double[], 64 elements, $label, copied every call",
+      needs => ['test_array_double'],
+      setup => "my \$template = FFI::Performance::Cases::array_data('$kind', 64);",
+      code  => 'my @data = @$template; my $result = test_array_double(\@data, 64);',
+      check => q{
+        my @data = @$template;
+        my $r = test_array_double(\@data, 64);
+        my $want = FFI::Performance::Cases::array_checksum('double', @$template);
+        $r == $want ? undef : "test_array_double(}.$kind.q{ x 64) returned $r (expected $want)";
+      },
+    };
+  } ([ 49, 'of doubles (baseline for 50)', 'double' ], [ 50, 'of integers', 'double_int' ])),
+  {
+    name  => '51 array string[], 16 elements',
+    needs => ['test_array_string'],
+    setup => "my \$data = FFI::Performance::Cases::array_data('string', 16);",
+    code  => 'my $result = test_array_string($data, 16);',
+    check => _array_read_check('test_array_string($data, 16)', 'string', 'test_array_string(string x 16)'),
+  },
+  (map {
+    my($num, $n) = @$_;
+    {
+      name  => "$num array sint32[] written back, $n elements",
+      needs => ['test_array_flip_sint32'],
+      setup => "my \$data = FFI::Performance::Cases::array_data('sint32', $n);",
+      code  => "my \$result = test_array_flip_sint32(\$data, $n);",
+      check => qq{
+        my \@in   = \@\$data;
+        my \@copy = \@in;
+        my \$flipped = FFI::Performance::Cases::array_flipped(\\\@in);
+        my \$r = test_array_flip_sint32(\\\@copy, $n);
+        my \$want = FFI::Performance::Cases::array_checksum('sint32', \@in);
+        return "test_array_flip_sint32(sint32 x $n) returned \$r (expected \$want)" unless \$r == \$want;
+        return { unsupported => 'no array write-back: test_array_flip_sint32 left the array unchanged' }
+          if "\@copy" eq "\@in";
+        return "test_array_flip_sint32(sint32 x $n) did not write the complement of each element back"
+          unless "\@copy" eq "\@\$flipped";
+        \$r = test_array_flip_sint32(\\\@copy, $n);
+        \$want = FFI::Performance::Cases::array_checksum('sint32', \@\$flipped);
+        return "test_array_flip_sint32 on the complement returned \$r (expected \$want)" unless \$r == \$want;
+        return "test_array_flip_sint32 on the complement did not restore the input" unless "\@copy" eq "\@in";
+        undef;
+      },
+      capability => 'ARRAY_WRITEBACK',
+    };
+  } ([ 52, 8 ], [ 53, 64 ], [ 54, 256 ])),
+  {
+    # like the mixed case of FFI-Platypus#447
+    name  => '55 array mixed signature (sint32, double[2], string, sint32[4], opaque, uint8[], size_t)',
+    needs => [qw( test_array_mixed test_opaque_new )],
+    setup => q{
+      my $pair  = [ 1.5, -2.5 ];
+      my $quad  = [ 1, -2, 3, -4 ];
+      my $ptr   = test_opaque_new();
+      my $bytes = FFI::Performance::Cases::array_data('uint8', 16);
+    },
+    code  => 'my $result = test_array_mixed(-12345, $pair, "hello mixed", $quad, $ptr, $bytes, 16);',
+    check => q{
+      my $r = test_array_mixed(-12345, $pair, "hello mixed", $quad, $ptr, $bytes, 16);
+      my $h = FFI::Performance::Cases::array_checksum('sint32', -12345);
+      $h = FFI::Performance::Cases::_mix_sint64($h, int($_ * 2)) for @$pair;
+      $h = FFI::Performance::Cases::_mix_string($h, "hello mixed");
+      $h = FFI::Performance::Cases::_mix($h, $_) for @$quad, 1, @$bytes, 16;
+      return "test_array_mixed returned $r (expected $h)" unless $r == $h;
+      my $other = test_array_mixed(-12345, $pair, "hello mixed", $quad, undef, $bytes, 16);
+      return "test_array_mixed ignored its opaque pointer" if $other == $h;
+      undef;
+    },
+  },
+);
+
+# Series of the same array case at several sizes: the benchmark reports
+# the CPU time per element (the slope between the smallest and largest
+# size) and per call (the time left at no elements), which separates
+# changes to element access and conversion from fixed per-call costs such
+# as allocating the native buffer.  [ label, case numbers ]
+our @ARRAY_SERIES = (
+  [ 'sint32[]',             [ 37, 38, 39, 40 ] ],
+  [ 'uint32[]',             [ 42, 43 ] ],
+  [ 'uint8[]',              [ 44, 45 ] ],
+  [ 'double[]',             [ 47, 48 ] ],
+  [ 'sint32[] written back', [ 52, 53, 54 ] ],
+);
+
 our @DIFFERENCES = (
   [ '29', '28', 'object argument conversion' ],
   [ '30', '29', 'method dispatch' ],
   [ '32', '31', 'object return conversion and destruction' ],
   [ '34', '33', 'object round trip conversion' ],
   [ '36', '35', 'object conversion in a mixed signature' ],
+  [ '41', '38', 'sint32* instead of sint32[] (64 elements)' ],
+  [ '50', '49', 'integer elements converted to double (64 elements)' ],
 );
 
 our @CASES = (
@@ -429,6 +642,7 @@ our @CASES = (
     check => 'my $r = test_callback($callback, 20); $r == 41 ? undef : "test_callback(x2, 20) returned $r"',
   },
   @handle_cases,
+  @array_cases,
 );
 
 # Load FFI::Performance::$type into its own package and return that package.

@@ -19,11 +19,14 @@ our @EXPORT = (
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
+# array arguments are written back: losing this is a failure (cases 52-54)
+our $ARRAY_WRITEBACK = 1;
+
 {
   my $ffi = FFI::Performance::PlatypusCommon->ffi;
   foreach my $name (@FFI::Performance::PlatypusCommon::FUNCTIONS)
   {
-    my $function = $ffi->function( $name => FFI::Performance::PlatypusCommon->signature($name) );
+    my $function = $ffi->function( FFI::Performance::PlatypusCommon->native($name) => FFI::Performance::PlatypusCommon->signature($name) );
     no strict 'refs';
     *{$name} = sub { $function->call(@_) };
   }
