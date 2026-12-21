@@ -319,8 +319,9 @@ sub array_checksum
 
 # array_data($kind, $n): an array reference of $n deterministic elements,
 # covering each type's range (negative values, values above 2**31 for
-# uint32, above 2**32 for sint64, ...).  double are multiples of 0.5 and
-# stored as doubles; double_int are integers (for a double[]).
+# uint32, above 2**32 for sint64, ...).  double are multiples of 0.5;
+# integral are integers stored as IVs and integral_nv the same integers
+# stored as NVs (for a double[]).
 sub array_data
 {
   my($kind, $n) = @_;
@@ -331,11 +332,48 @@ sub array_data
     : $kind eq 'uint8'      ? ($i * 151 + 17) % 256
     : $kind eq 'sint64'     ? ($i % 2 ? -1 : 1) * (2199023255552 + ($i * 1000003 + 1) * 4099)
     : $kind eq 'double'     ? ($i - $n / 2) * 1.5 + 0.5
-    : $kind eq 'double_int' ? $i * 7 - $n
+    : $kind eq 'integral'   ? $i * 7 - $n
+    : $kind eq 'integral_nv'? unpack('d', pack('d', $i * 7 - $n))
     : $kind eq 'string'     ? "item-$i-" . ('x' x ($i % 5))
     : die "unknown array kind $kind";
   } 0 .. $n - 1;
   \@data;
+}
+
+# array_representation($aref): IV if every element is a plain integer
+# (IOK only), NV if every element is a plain double (NOK only), mixed
+# otherwise.  This reads the flags without converting the elements, which
+# would cache the other representation.
+sub array_representation
+{
+  require B;
+  my($aref) = @_;
+  my %seen;
+  foreach my $flags (map { B::svref_2object(\$_)->FLAGS } @$aref)
+  {
+    my $iv = $flags & B::SVp_IOK();
+    my $nv = $flags & B::SVp_NOK();
+    my $pv = $flags & B::SVp_POK();
+    $seen{ $iv && !$nv && !$pv ? 'IV' : $nv && !$iv && !$pv ? 'NV' : 'mixed' }++;
+  }
+  my @kinds = sort keys %seen;
+  @kinds == 1 ? $kinds[0] : 'mixed';
+}
+
+# array_values_differ($got, $want): a description of the first difference
+# in length or numeric value between two arrays, or undef if they are
+# equal.  A different representation of the same value (3 and 3.0) is not
+# a difference.
+sub array_values_differ
+{
+  my($got, $want) = @_;
+  return "has @{[ scalar @$got ]} elements (expected @{[ scalar @$want ]})" unless @$got == @$want;
+  foreach my $i (0 .. $#$want)
+  {
+    my($g, $w) = ($got->[$i], $want->[$i]);
+    return "element $i is @{[ $g // 'undef' ]} (expected $w)" unless defined $g && $g == $w;
+  }
+  undef;
 }
 
 # the complement of each sint32 element, as test_array_flip_sint32 writes
@@ -382,21 +420,37 @@ my @array_cases = (
       check => _array_read_check("$f(\$data, $n)", $kind, "$f($kind x $n)"),
     };
   } @array_read),
+  # The same integers, as doubles (NVs) in 49 and as integers (IVs) in 50,
+  # so 50 - 49 is the cost of converting an integer element to a double.
+  # The template's representation is checked before and after the calls;
+  # the expected values are separate scalars, so the checks never convert
+  # (and so warm) the template's elements.  Each call gets a fresh copy,
+  # made the same way in both cases.
   (map {
-    my($num, $label, $kind) = @$_;
+    my($num, $label, $kind, $rep) = @$_;
     {
-      name  => "$num array double[], 64 elements, $label, copied every call",
+      name  => "$num array double[] of $label, 64 elements, copied every call",
       needs => ['test_array_double'],
-      setup => "my \$template = FFI::Performance::Cases::array_data('$kind', 64);",
+      setup => qq{
+        my \$template = FFI::Performance::Cases::array_data('$kind', 64);
+        my \$values   = FFI::Performance::Cases::array_data('integral', 64);
+        my \$want     = FFI::Performance::Cases::array_checksum('double', \@{ FFI::Performance::Cases::array_data('integral', 64) });
+      },
       code  => 'my @data = @$template; my $result = test_array_double(\@data, 64);',
-      check => q{
-        my @data = @$template;
-        my $r = test_array_double(\@data, 64);
-        my $want = FFI::Performance::Cases::array_checksum('double', @$template);
-        $r == $want ? undef : "test_array_double(}.$kind.q{ x 64) returned $r (expected $want)";
+      check => qq{
+        my \$rep = FFI::Performance::Cases::array_representation(\$template);
+        return "the template elements are \$rep, not $rep" unless \$rep eq '$rep';
+        my \@data = \@\$template;
+        my \$r = test_array_double(\\\@data, 64);
+        return "test_array_double($label x 64) returned \$r (expected \$want)" unless \$r == \$want;
+        my \$differ = FFI::Performance::Cases::array_values_differ(\\\@data, \$values);
+        return "test_array_double($label x 64) changed the array: \$differ" if defined \$differ;
+        \$rep = FFI::Performance::Cases::array_representation(\$template);
+        return "the template elements became \$rep, not $rep" unless \$rep eq '$rep';
+        undef;
       },
     };
-  } ([ 49, 'of doubles (baseline for 50)', 'double' ], [ 50, 'of integers', 'double_int' ])),
+  } ([ 49, 'integral doubles (NV)', 'integral_nv', 'NV' ], [ 50, 'integers (IV)', 'integral', 'IV' ])),
   {
     name  => '51 array string[], 16 elements',
     needs => ['test_array_string'],
@@ -432,25 +486,38 @@ my @array_cases = (
     };
   } ([ 52, 8 ], [ 53, 64 ], [ 54, 256 ])),
   {
-    # like the mixed case of FFI-Platypus#447
+    # like the mixed case of FFI-Platypus#447.  The expected results are
+    # computed in setup, from separate copies of the inputs, before any
+    # call; the check requires the inputs unchanged after both calls.
     name  => '55 array mixed signature (sint32, double[2], string, sint32[4], opaque, uint8[], size_t)',
     needs => [qw( test_array_mixed test_opaque_new )],
     setup => q{
-      my $pair  = [ 1.5, -2.5 ];
-      my $quad  = [ 1, -2, 3, -4 ];
-      my $ptr   = test_opaque_new();
-      my $bytes = FFI::Performance::Cases::array_data('uint8', 16);
+      my @input = ( [ 1.5, -2.5 ], [ 1, -2, 3, -4 ], FFI::Performance::Cases::array_data('uint8', 16) );
+      my($pair, $quad, $bytes) = map { [ @$_ ] } @input;
+      my $ptr = test_opaque_new();
+      my %want = map {
+        my $opaque = $_;
+        my $h = FFI::Performance::Cases::array_checksum('sint32', -12345);
+        $h = FFI::Performance::Cases::_mix_sint64($h, int($_ * 2)) for @{ $input[0] };
+        $h = FFI::Performance::Cases::_mix_string($h, "hello mixed");
+        $h = FFI::Performance::Cases::_mix($h, $_) for @{ $input[1] }, $opaque, @{ $input[2] }, 16;
+        ($opaque => $h);
+      } 1, 2;   # 1: the pointer test_opaque_new returns; 2: any other, here NULL
     },
     code  => 'my $result = test_array_mixed(-12345, $pair, "hello mixed", $quad, $ptr, $bytes, 16);',
     check => q{
-      my $r = test_array_mixed(-12345, $pair, "hello mixed", $quad, $ptr, $bytes, 16);
-      my $h = FFI::Performance::Cases::array_checksum('sint32', -12345);
-      $h = FFI::Performance::Cases::_mix_sint64($h, int($_ * 2)) for @$pair;
-      $h = FFI::Performance::Cases::_mix_string($h, "hello mixed");
-      $h = FFI::Performance::Cases::_mix($h, $_) for @$quad, 1, @$bytes, 16;
-      return "test_array_mixed returned $r (expected $h)" unless $r == $h;
-      my $other = test_array_mixed(-12345, $pair, "hello mixed", $quad, undef, $bytes, 16);
-      return "test_array_mixed ignored its opaque pointer" if $other == $h;
+      my %args = (pointer => $ptr, NULL => undef);
+      foreach my $which (qw( pointer NULL ))
+      {
+        my $r = test_array_mixed(-12345, $pair, "hello mixed", $quad, $args{$which}, $bytes, 16);
+        my $want = $want{ $which eq 'pointer' ? 1 : 2 };
+        return "test_array_mixed with the $which returned $r (expected $want)" unless $r == $want;
+        foreach my $i (0 .. 2)
+        {
+          my $differ = FFI::Performance::Cases::array_values_differ(($pair, $quad, $bytes)[$i], $input[$i]);
+          return "test_array_mixed with the $which changed its @{[ (qw( double[2] sint32[4] uint8[] ))[$i] ]}: $differ" if defined $differ;
+        }
+      }
       undef;
     },
   },
@@ -476,7 +543,7 @@ our @DIFFERENCES = (
   [ '34', '33', 'object round trip conversion' ],
   [ '36', '35', 'object conversion in a mixed signature' ],
   [ '41', '38', 'sint32* instead of sint32[] (64 elements)' ],
-  [ '50', '49', 'integer elements converted to double (64 elements)' ],
+  [ '50', '49', 'integer (IV) instead of double (NV) elements of a double[] (64 elements)' ],
 );
 
 our @CASES = (

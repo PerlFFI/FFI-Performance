@@ -153,6 +153,7 @@ sub work
     unsupported => \%unsupported,
     versions    => [ module_versions() ],
     xs          => [ @DynaLoader::dl_shared_objects ],
+    libffi      => loaded_libffi(),
   );
   $data{results} = \%results if $mode eq 'time';
   if(my $dispatch = "FFI::Performance::$type"->can('dispatch'))
@@ -160,6 +161,45 @@ sub work
     $data{dispatch} = { $dispatch->() };
   }
   \%data;
+}
+
+# The libffi this process actually uses, which need not be the one
+# Alien::FFI reports now (a module may have been built against another, or
+# link the system libffi): an array reference of "libffi VERSION (PATH)"
+# for each libffi shared library mapped into the process, or, if there is
+# none, for a libffi linked into FFI::Platypus's XS library; undef where
+# this cannot be found out (no /proc/self/maps).  The version is libffi's
+# own ffi_get_version, called through FFI::Platypus when this process has
+# already loaded it, as this does not load anything new.
+sub loaded_libffi
+{
+  open my $fh, '<', '/proc/self/maps' or return undef;
+  my %seen;
+  my @libs = grep { !$seen{$_}++ } map { m{\s(/\S*/libffi[^/\s]*\.so[^/\s]*)$} ? $1 : () } <$fh>;
+  close $fh;
+  my @found = map { "libffi @{[ libffi_version($_) // 'unknown version' ]} ($_)" } @libs;
+  if(!@found && $INC{'FFI/Platypus.pm'})
+  {
+    foreach my $xs (xs_libraries('FFI::Platypus'))
+    {
+      my $version = libffi_version($xs);
+      push @found, "libffi $version (linked into $xs)" if defined $version;
+    }
+  }
+  \@found;
+}
+
+sub libffi_version
+{
+  my($lib) = @_;
+  return undef unless $INC{'FFI/Platypus.pm'};
+  my $version = eval {
+    my $ffi = FFI::Platypus->new( api => 2, lib => [$lib] );
+    $ffi->find_symbol('ffi_get_version')
+      ? $ffi->function( ffi_get_version => [] => 'string' )->call
+      : undef;
+  };
+  $version;
 }
 
 # the number a case's name starts with, as a number
@@ -260,6 +300,12 @@ C<"Module version (path; XS library)"> for each FFI module loaded
 =item xs
 
 every XS library loaded in the worker
+
+=item libffi
+
+C<"libffi VERSION (PATH)"> for each libffi the worker has loaded (mapped
+into the process, or linked into FFI::Platypus), or undef where that
+cannot be found out (no F</proc/self/maps>)
 
 =item dispatch
 

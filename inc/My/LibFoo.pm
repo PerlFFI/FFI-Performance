@@ -62,6 +62,34 @@ sub build_config
   (%Config, map { ("ENV:$_" => $ENV{$_}) } qw( CC CFLAGS CXX CXXFLAGS LD LDFLAGS ));
 }
 
+# What a benchmark report lists of how something was built: the compiler
+# and linker settings of an ExtUtils::CBuilder configuration (by default
+# the fixture's, from build_config).  Kept in the Module::Build notes:
+# libfoo_build for the fixture, with the libffi flags and Alien::FFI it
+# used, after each successful build, and xs_build for the XS module.
+sub build_summary
+{
+  my($class, %config) = @_;
+  %config = $class->build_config unless %config;
+  my %summary = map { ($_ => $config{$_}) } grep { defined $config{$_} } qw( cc ccflags optimize ld lddlflags );
+  # the compiler's own report of its version, which %Config's gccversion
+  # (the compiler perl was built with) need not be
+  my($version) = grep { /\S/ } `$config{cc} --version 2>&1`;
+  chomp $version if defined $version;
+  $summary{cc_version} = $? == 0 && defined $version ? $version : 'unknown version';
+  \%summary;
+}
+
+sub libfoo_summary
+{
+  my($class) = @_;
+  my $summary = $class->build_summary;
+  $summary->{libffi_cflags} = Alien::FFI->cflags;
+  $summary->{libffi_libs}   = Alien::FFI->libs;
+  $summary->{alien_ffi}     = join ' ', grep { defined } 'Alien::FFI', $Alien::FFI::VERSION, Alien::FFI->install_type, 'libffi', Alien::FFI->version;
+  $summary;
+}
+
 # A digest of everything the fixture is built from: the name and contents
 # of every source and header in foo/, the compiler and linker configuration
 # (see build_config), the flags for libffi, and this file, which holds the
@@ -111,6 +139,7 @@ sub build_libfoo
   # sources that may no longer exist
   my $fingerprint = $class->fingerprint;
   $mb->notes(libfoo_fingerprint => undef);
+  $mb->notes(libfoo_build => undef);
   unlink glob(File::Spec->catfile($root, 'foo', '*.o')), glob(File::Spec->catfile($root, 'foo', '*.obj'));
   
   # every object depends on every header, so a change to any source
@@ -178,6 +207,7 @@ sub build_libfoo
     die "TODO";
   }
 
+  $mb->notes(libfoo_build => $class->libfoo_summary);
   $mb->notes(libfoo_fingerprint => $fingerprint);
 }
 

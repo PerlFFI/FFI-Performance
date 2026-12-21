@@ -41,7 +41,11 @@ sub process_xs
     $self->notes(xs_fixture_fingerprint => undef);
     unlink grep { -e } $spec->{obj_file}, $spec->{lib_file};
   }
+  $self->notes(xs_build => undef);
   $self->SUPER::process_xs($file);
+  my $summary = My::LibFoo->build_summary(%{ $self->cbuilder->{config} || {} });
+  $summary->{extra_compiler_flags} = join ' ', @{ $self->extra_compiler_flags };
+  $self->notes(xs_build => $summary);
   $self->notes(xs_fixture_fingerprint => $fingerprint);
 }
 

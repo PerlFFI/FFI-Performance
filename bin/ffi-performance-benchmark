@@ -58,6 +58,7 @@ my %unsupported;   # type => [ "case: reason" ]
 my %failed;        # type => reason
 my %versions;      # type => [ "Module version (path; XS library)" ]
 my %dispatch;      # type => { function => 'fast' | 'generic' }
+my %libffi;        # type => [ "libffi VERSION (PATH)" ], or undef if unknown
 
 foreach my $type (@types)
 {
@@ -88,6 +89,7 @@ foreach my $type (@types)
     map { "$case_name{$_}: $worker->{unsupported}->{$_}" } sort { $a <=> $b } keys %{ $worker->{unsupported} }
   ] if %{ $worker->{unsupported} };
   $versions{$type} = $worker->{versions};
+  $libffi{$type}   = $worker->{libffi};
   $dispatch{$type} = $worker->{dispatch} if $worker->{dispatch};
 }
 
@@ -150,11 +152,16 @@ foreach my $test (sort keys %results)
 }
 
 # For each series of the same array case at several sizes (Cases
-# @ARRAY_SERIES), the CPU time per element, from the slope between the
-# smallest and largest size, and per call, the time left at no elements
-# (the call itself, converting the other arguments, allocating the native
-# buffer).  Changes to element access and conversion move the first;
-# changes to allocation or per-call overhead move the second.
+# @ARRAY_SERIES), estimates from a straight line through the CPU times per
+# call: the marginal cost per element, from the slope between the smallest
+# and largest size, and the fixed cost per call, extrapolated to no
+# elements.  These are estimates, not measurements: the slope includes the
+# native function's own work on each element, allocation that grows with
+# the size, cache effects and any size at which an implementation switches
+# allocation strategy (for example from the stack to the heap), and the
+# fixed cost is not measured at no elements.  The slope between each pair
+# of adjacent sizes is listed too, where a series has more than two sizes,
+# so a cost that is not linear in the size shows.
 {
   my %by_number = map { /^(\d+)/ ? ($1 + 0 => $_) : () } keys %results;
   my @report;
@@ -162,20 +169,23 @@ foreach my $test (sort keys %results)
   {
     my($label, $numbers) = @$series;
     my @names = grep { defined } map { $by_number{$_} } @$numbers;
-    next unless @names >= 2;
-    my($first, $last) = @names[0, -1];
-    my %size = map { $_ => (/, (\d+) elements/ ? $1 : undef) } $first, $last;
-    next unless defined $size{$first} && defined $size{$last} && $size{$last} > $size{$first};
-    my @types = grep { $results{$first}->{$_} } sort keys %{ $results{$last} };
+    my %size = map { $_ => (/, (\d+) elements/ ? $1 : undef) } @names;
+    @names = grep { defined $size{$_} } @names;
+    next unless @names >= 2 && $size{$names[-1]} > $size{$names[0]};
+    my @types = sort grep { my $type = $_; !grep { !$results{$_}->{$type} } @names } keys %{ $results{$names[0]} };
     next unless @types;
-    push @report, '', "  $label ($size{$first} to $size{$last} elements)";
+    push @report, '', "  $label (" . join(', ', map { $size{$_} } @names) . " elements)";
     foreach my $type (@types)
     {
-      my @r = ($results{$first}->{$type}, $results{$last}->{$type});
-      my($t0, $t1) = map { $_->cpu_a / $_->iters * 1e9 } @r;
-      my $per_element = ($t1 - $t0) / ($size{$last} - $size{$first});
-      my $per_call    = $t0 - $size{$first} * $per_element;
-      push @report, sprintf "    %-15s %8.2f ns per element %10.1f ns per call", "$type:", $per_element, $per_call;
+      my @r = map { $results{$_}->{$type} } @names;
+      my @t = map { $_->cpu_a / $_->iters * 1e9 } @r;
+      my @n = map { $size{$_} } @names;
+      my $slope = sub { my($i, $j) = @_; ($t[$j] - $t[$i]) / ($n[$j] - $n[$i]) };
+      my $per_element = $slope->(0, $#n);
+      my $fixed       = $t[0] - $n[0] * $per_element;
+      push @report, sprintf "    %-15s %8.2f ns per element (marginal) %9.1f ns per call (fixed, extrapolated)", "$type:", $per_element, $fixed;
+      push @report, "                    between sizes: " . join(', ', map { sprintf '%d-%d %.2f', $n[$_ - 1], $n[$_], $slope->($_ - 1, $_) } 1 .. $#n) . ' ns per element'
+        if @n > 2;
       push @report, "                    (unreliable: too few iterations for a reliable count)"
         if grep { $_->cpu_a < 0.4 } @r;
     }
@@ -185,33 +195,65 @@ foreach my $test (sort keys %results)
     say '';
     say '## Array scaling ##';
     say '';
-    say '  CPU time per element (slope) and per call (intercept at no elements)';
+    say '  Estimated from a line through the CPU time per call at each size:';
+    say '  the marginal cost per element (its slope: element conversion, the';
+    say '  native work, size-dependent allocation and cache effects) and the';
+    say '  fixed cost per call (extrapolated to no elements, not measured)';
     say for @report;
   }
 }
 
-# What a comparison needs to be reproduced: the perl, the compiler and the
-# flags the fixture and XS were built with, the machine, and the run's
-# settings.  The fixture's compiler flags can be changed with CFLAGS and
-# friends at ./Build time (see README.pod), which are listed if set now.
+# What a comparison needs to be reproduced: the perl and the machine, how
+# the fixture and XS were built (from the notes ./Build keeps, when run in
+# the distribution's directory), the Platypus settings the workers inherit
+# from this environment, and the run's settings.  Which libffi each
+# implementation actually loaded is in the Versions section: Alien::FFI
+# here is only what a new build would use.
 {
   say '';
   say '## Environment ##';
   say '';
   say "  perl $^V ($Config{archname}), ivsize $Config{ivsize}, nvsize $Config{nvsize}";
   say "  os: $^O $Config{osvers}";
-  my $cc_version = $Config{gccversion} || $Config{ccversion} || 'unknown version';
-  say "  cc: $Config{cc} ($cc_version), optimize: $Config{optimize}";
   if(open my $fh, '<', '/proc/cpuinfo')
   {
     my($cpu) = map { /^model name\s*:\s*(.*)/ ? $1 : () } <$fh>;
     say "  cpu: $cpu" if defined $cpu;
   }
+
+  my $notes = eval {
+    require Module::Build;
+    local $SIG{__WARN__} = sub {};
+    my $mb = Module::Build->current;
+    { libfoo => $mb->notes('libfoo_build'), xs => $mb->notes('xs_build') };
+  };
+  my $describe = sub {
+    my($b) = @_;
+    join '', "$b->{cc}, version $b->{cc_version}, ccflags: $b->{ccflags}, optimize: $b->{optimize}",
+      (defined $b->{extra_compiler_flags} && length $b->{extra_compiler_flags} ? ", extra: $b->{extra_compiler_flags}" : ''),
+      ", ld: $b->{ld}";
+  };
+  foreach my $part ([ libfoo => 'fixture' ], [ xs => 'XS' ])
+  {
+    my($key, $label) = @$part;
+    my $b = $notes && $notes->{$key};
+    say "  $label built with: ", ref $b eq 'HASH' ? $describe->($b) : 'unknown (no build notes; run in the directory ./Build ran in)';
+    say "  fixture libffi: $b->{alien_ffi}, cflags: $b->{libffi_cflags}, libs: $b->{libffi_libs}"
+      if ref $b eq 'HASH' && defined $b->{alien_ffi};
+  }
+  say "  perl was built with: $Config{cc} (@{[ $Config{gccversion} || $Config{ccversion} || 'unknown version' ]}), optimize: $Config{optimize}";
   if(eval { require Alien::FFI; 1 })
   {
-    say "  libffi: @{[ Alien::FFI->version // 'unknown version' ]} (Alien::FFI $Alien::FFI::VERSION, @{[ Alien::FFI->install_type ]})";
+    say "  Alien::FFI now, in this process (not necessarily any implementation's libffi): ",
+      "$Alien::FFI::VERSION, @{[ Alien::FFI->install_type ]}, libffi @{[ Alien::FFI->version // 'unknown version' ]}";
   }
-  say "  build environment: ", join(' ', map { "$_=$ENV{$_}" } grep { defined $ENV{$_} } qw( CC CFLAGS LD LDFLAGS )) || 'none of CC, CFLAGS, LD or LDFLAGS set';
+  my @set = grep { defined $ENV{$_} } qw( CC CFLAGS LD LDFLAGS );
+  say "  CC, CFLAGS, LD, LDFLAGS now (used only by a build, which may have had others): ",
+    @set ? join(' ', map { "$_=$ENV{$_}" } @set) : 'none set';
+  # read when Platypus creates each function, in each worker
+  say "  FFI_PLATYPUS_DEBUG_NO_CALL_PLAN: ", $ENV{FFI_PLATYPUS_DEBUG_NO_CALL_PLAN} // 'unset';
+  my @platypus = grep { /^FFI_PLATYPUS_/ && $_ ne 'FFI_PLATYPUS_DEBUG_NO_CALL_PLAN' } sort keys %ENV;
+  say "  other FFI_PLATYPUS_ settings: ", @platypus ? join(' ', map { "$_=$ENV{$_}" } @platypus) : 'none set';
   say "  iterations: $iterations";
   say "  cases: ", ($ENV{FFI_PERFORMANCE_CASES} // 'all');
 }
@@ -227,6 +269,10 @@ if(%versions)
   foreach my $type (sort keys %versions)
   {
     say "  $type: ", (@{ $versions{$type} } ? join('; ', @{ $versions{$type} }) : 'no FFI modules');
+    my $libffi = $libffi{$type};
+    say "  $type loaded: ", !defined $libffi ? "libffi not ascertainable on $^O"
+                          : @$libffi        ? join('; ', @$libffi)
+                          :                   'no libffi';
   }
 }
 

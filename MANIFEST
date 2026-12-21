@@ -48,6 +48,7 @@ t/lib/FFI/Performance/FakeBroken.pm
 t/lib/FFI/Performance/FakeCachedPeerObject.pm
 t/lib/FFI/Performance/FakeCrash.pm
 t/lib/FFI/Performance/FakeDispatch.pm
+t/lib/FFI/Performance/FakeDoubleCopyChanged.pm
 t/lib/FFI/Performance/FakeExitStatus.pm
 t/lib/FFI/Performance/FakeExitZero.pm
 t/lib/FFI/Performance/FakeGood.pm
@@ -56,6 +57,8 @@ t/lib/FFI/Performance/FakeHandleMethodWrapper.pm
 t/lib/FFI/Performance/FakeLostArrayWriteBack.pm
 t/lib/FFI/Performance/FakeLostWriteBack.pm
 t/lib/FFI/Performance/FakeMixedAnyObject.pm
+t/lib/FFI/Performance/FakeMixedChangesInput.pm
+t/lib/FFI/Performance/FakeMixedChangesInputAfter.pm
 t/lib/FFI/Performance/FakeMutatedPeerObjects.pm
 t/lib/FFI/Performance/FakeNoWriteBack.pm
 t/lib/FFI/Performance/FakeNoisy.pm

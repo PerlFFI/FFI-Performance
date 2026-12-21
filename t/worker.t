@@ -43,6 +43,22 @@ subtest 'loaded XS libraries are reported' => sub {
   like slashes($r->{versions}->[0]), qr{^FFI::Platypus \S+ \(.*; XS .*auto/FFI/Platypus/Platypus\.[^/]+\)$}, 'and in its version line';
 };
 
+subtest 'the libffi a worker loaded' => sub {
+  my $platypus = FFI::Performance::Worker->run( type => 'PlatypusAttach', mode => 'check', cases => [ 1 ] );
+  my $xs       = FFI::Performance::Worker->run( type => 'XS',             mode => 'check', cases => [ 1 ] );
+  if(-r '/proc/self/maps')
+  {
+    is scalar @{ $platypus->{libffi} }, 1, 'Platypus: one libffi';
+    like slashes($platypus->{libffi}->[0]), qr{^libffi (?:\d\S*|unknown version) \((?:/\S*libffi\S*|linked into \S+)\)$},
+      'Platypus: with its version and path';
+    is_deeply $xs->{libffi}, [], 'XS: none';
+  }
+  else
+  {
+    is $platypus->{libffi}, undef, 'not ascertainable without /proc/self/maps';
+  }
+};
+
 subtest 'a worker that fails to load' => sub {
   my $r = FFI::Performance::Worker->run( type => 'FakeBroken', mode => 'check' );
   like $r->{failed}, qr/unable to load FFI::Performance::FakeBroken: FakeBroken refuses to load/, 'reported as a failure';

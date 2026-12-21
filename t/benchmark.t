@@ -34,15 +34,24 @@ sub run_script
 sub bench { run_script([ @_ ]) }
 
 subtest 'all good' => sub {
+  local $ENV{FFI_PLATYPUS_DEBUG_NO_CALL_PLAN} = 1;
   my($exit, $out) = bench('FakeGood');
   is $exit, 0, 'exit 0';
   like $out, qr/^## 06 writable pointer to integer test/m, 'writable pointer case ran';
   like $out, qr/^## 30 object handle argument, method call ##/m, 'method call case ran';
   like $out, qr/^## 55 array mixed signature/m, 'array cases ran';
-  like $out, qr/^## Array scaling ##\n\n  CPU time per element \(slope\) and per call \(intercept at no elements\)\n\n  sint32\[\] \(8 to 1024 elements\)\n    FakeGood: +[-\d.]+ ns per element +[-\d.]+ ns per call$/m,
-    'array scaling reported';
+  like $out, qr/^## Array scaling ##\n\n  Estimated from a line through the CPU time per call at each size:\n.*\n.*\n.*\n\n  sint32\[\] \(8, 64, 256, 1024 elements\)\n    FakeGood: +[-\d.]+ ns per element \(marginal\) +[-\d.]+ ns per call \(fixed, extrapolated\)\n +between sizes: 8-64 [-\d.]+, 64-256 [-\d.]+, 256-1024 [-\d.]+ ns per element$/m,
+    'array scaling estimated, with adjacent slopes';
+  like $out, qr/^  uint32\[\] \(64, 256 elements\)\n    FakeGood: +[-\d.]+ ns per element \(marginal\) +[-\d.]+ ns per call \(fixed, extrapolated\)\n(?! +between)/m,
+    'without adjacent slopes for two sizes';
   like $out, qr/^## Environment ##\n\n  perl v\S+ \(.+\), ivsize \d+, nvsize \d+$/m, 'environment reported';
   like $out, qr/^  iterations: 10$/m, 'with the iterations';
+  like $out, qr/^  fixture built with: unknown \(no build notes; run in the directory \.\/Build ran in\)$/m, 'build notes unknown outside the distribution';
+  like $out, qr/^  Alien::FFI now, in this process \(not necessarily any implementation's libffi\): /m, 'Alien::FFI qualified'
+    if eval { require Alien::FFI; 1 };
+  like $out, qr/^  CC, CFLAGS, LD, LDFLAGS now \(used only by a build, which may have had others\): /m, 'build variables qualified';
+  like $out, qr/^  FFI_PLATYPUS_DEBUG_NO_CALL_PLAN: 1$/m, 'call plan setting reported';
+  like $out, qr/^  FakeGood loaded: (?:no libffi|libffi .*|libffi not ascertainable on \S+)$/m, 'loaded libffi reported';
   like $out, qr/^## Differences ##\n\n  CPU time per call: case - baseline\n\n  29 - 28: object argument conversion\n    FakeGood: +[-\d.]+ ns - +[-\d.]+ ns = +[-+\d.]+ ns\n +\(unreliable: too few iterations for a reliable count of 29 and 28\)$/m,
     'difference from the baseline reported, and marked unreliable';
   like $out, qr/^  30 - 29: method dispatch$/m, 'method dispatch difference reported';
@@ -139,6 +148,9 @@ foreach my $case (
   [ FakeMutatedPeerObjects   => qr/34 object handle round trip: an object test_handle_peer\(A\) returned changed to address \d+ after later calls \(expected \d+\)/ ],
   [ FakeMixedAnyObject       => qr/36 object handle in a mixed signature: test_handle_mixed accepted an object of another class of a handle \(returned 5\); object\(Class\) must refuse it/ ],
   [ FakeArrayChangesInput    => qr/42 array uint32\[\], 64 elements: test_array_uint32\(uint32 x 64\) changed the array/ ],
+  [ FakeDoubleCopyChanged    => qr/49 array double\[\] of integral doubles \(NV\), 64 elements, copied every call: test_array_double\(integral doubles \(NV\) x 64\) changed the array: element 0 is -63.5 \(expected -64\)/ ],
+  [ FakeMixedChangesInput    => qr/55 array mixed signature .*: test_array_mixed with the pointer returned \d+ \(expected \d+\)/ ],
+  [ FakeMixedChangesInputAfter => qr/55 array mixed signature .*: test_array_mixed with the pointer changed its uint8\[\]: element 3 is \d+ \(expected \d+\)/ ],
   [ FakeLostArrayWriteBack   => qr/52 array sint32\[\] written back, 8 elements: no array write-back: test_array_flip_sint32 left the array unchanged, but ARRAY_WRITEBACK is declared/ ],
   [ FakeHandleLostOutput     => qr/36 object handle in a mixed signature: test_handle_mixed\(A, 'hello', 7\) returned 5 and wrote 0 \(expected 5 and 1107\)/ ],
 )
