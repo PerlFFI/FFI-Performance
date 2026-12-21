@@ -31,6 +31,9 @@ our @FUNCTIONS = qw(
   test_opaque_new test_opaque
   test_point_ptr test_point_val test_point_ret
   test_varargs test_callback
+  test_array_sint32 test_array_sint32_ptr test_array_uint32 test_array_uint8
+  test_array_sint64 test_array_double test_array_string test_array_flip_sint32
+  test_array_mixed
 );
 
 our @HELPERS = qw( make_point point_xy make_callback opaque_address make_varargs handle_address );
@@ -95,6 +98,16 @@ my %signatures = (
   # variadic: one fixed int, then three sint64
   test_varargs     => [ ['int'], [ ('sint64') x 3 ]               => 'sint64' ],
   test_callback    => [ ['callback', 'int']                       => 'int'    ],
+  # arrays (cases 37-55)
+  test_array_sint32      => [ ['sint32[]', 'size_t'] => 'uint32' ],
+  test_array_sint32_ptr  => [ ['sint32*',  'size_t'] => 'uint32' ],
+  test_array_uint32      => [ ['uint32[]', 'size_t'] => 'uint32' ],
+  test_array_uint8       => [ ['uint8[]',  'size_t'] => 'uint32' ],
+  test_array_sint64      => [ ['sint64[]', 'size_t'] => 'uint32' ],
+  test_array_double      => [ ['double[]', 'size_t'] => 'uint32' ],
+  test_array_string      => [ ['string[]', 'size_t'] => 'uint32' ],
+  test_array_flip_sint32 => [ ['sint32[]', 'size_t'] => 'uint32' ],
+  test_array_mixed       => [ [qw( sint32 double[2] string sint32[4] opaque uint8[] size_t )] => 'uint32' ],
 );
 
 my $ffi;
@@ -113,6 +126,10 @@ sub ffi
 }
 
 sub signature { @{ $signatures{$_[1]} } }
+
+# the native function of each binding, where it is not the binding's name
+my %native = ( test_array_sint32_ptr => 'test_array_sint32' );
+sub native { $native{$_[1]} // $_[1] }
 
 # Helpers used by FFI::Performance::Cases outside the timed code
 # (handle_address is made by install_helpers).  Records are

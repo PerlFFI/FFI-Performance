@@ -23,6 +23,8 @@ my @callback  = qw( 27 );
 my @handle_opaque = qw( 28 31 33 35 );
 my @handle_object = qw( 29 30 32 34 36 );
 my %handle_object = map { $_ => 1 } @handle_object;
+# the array cases (37-55) are in @all, for XS, Platypus and Affix; the
+# other implementations cannot pass Perl arrays as native arrays
 
 my %expected = (
   XS             => [ @all ],
@@ -50,6 +52,7 @@ if($ivsize < 8)
   my %needs_64bit = map { $_ => 1 } qw( 15 16 20 );
   $expected{Inline} = [ grep { !$needs_64bit{$_} } @{ $expected{Inline} } ];
   $needs_64bit{26} = 1;
+  $needs_64bit{46} = 1;  # sint64[]
   $expected{XS}     = [ grep { !$needs_64bit{$_} } @{ $expected{XS} } ];
 }
 
@@ -70,5 +73,20 @@ foreach my $type (sort keys %expected)
       or diag map { "  $_: $got->{unsupported}->{$_}\n" } sort { $a <=> $b } keys %{ $got->{unsupported} };
   };
 }
+
+# cases 49 and 50 compare the same integers as doubles and as integers
+subtest 'array representations' => sub {
+  my $iv = FFI::Performance::Cases::array_data('integral', 64);
+  my $nv = FFI::Performance::Cases::array_data('integral_nv', 64);
+  is(FFI::Performance::Cases::array_representation($iv), 'IV', 'integral elements are IVs');
+  is(FFI::Performance::Cases::array_representation($nv), 'NV', 'integral_nv elements are NVs');
+  my @copy = @$nv;
+  is(FFI::Performance::Cases::array_values_differ(\@copy, [ map { $_ } @$iv ]), undef, 'with the same values');
+  my $sum = 0;
+  $sum += $_ for @copy;
+  is(FFI::Performance::Cases::array_representation($nv), 'NV', 'a copy does not share the flags of its template');
+  my $warm = $nv->[1] | 0;
+  is(FFI::Performance::Cases::array_representation($nv), 'mixed', 'a converted element is seen');
+};
 
 done_testing;

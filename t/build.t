@@ -168,9 +168,48 @@ subtest 'source added and removed' => sub {
   unlink $file or die "unlink $file: $!";
   build('(foo/extra.c removed)');
   is exports('test_extra_symbol'), 0, 'the shared library no longer exports it';
-  is_deeply [ members() ], [ 'foo.o' ], 'the static library has only the remaining object';
+  is_deeply [ members() ], [ 'array.o', 'foo.o' ], 'the static library has only the remaining objects';
   ok !-e 'foo/extra.o', 'the obsolete object is removed';
   is_deeply test_zero(), { XS => 43, PlatypusAttach => 43, Inline => 43 }, 'every binding still works';
+};
+
+# The build notes record how the fixture and XS were built, for the
+# benchmark report: they change with a build that makes them, and not
+# with one that finds them up to date, even if the compiler has changed in
+# place since (simulated by a shim whose --version output changes).
+subtest 'build notes follow the build that made each product' => sub {
+  my $cc = $Config{cc};
+  plan skip_all => "cc is not a bare command name: $cc" unless $cc =~ /^[\w.+-]+$/;
+  my($real) = grep { -x } map { "$_/$cc" } split /\Q$Config{path_sep}\E/, $ENV{PATH};
+  plan skip_all => "$cc is not in PATH" unless $real;
+  my $shim = tempdir( CLEANUP => 1 );
+  open my $fh, '>', "$shim/$cc" or die "$shim/$cc: $!";
+  print $fh qq{#!/bin/sh\nif [ "\$1" = "--version" ]; then echo "\$FFI_PERFORMANCE_TEST_CC_VERSION"; exit 0; fi\nexec '$real' "\$@"\n};
+  close $fh;
+  chmod 0755, "$shim/$cc" or die "chmod: $!";
+  local $ENV{PATH} = join $Config{path_sep}, $shim, $ENV{PATH};
+
+  my $notes = sub {
+    my $out = `'$^X' -Iinc -MModule::Build -e 'my \$mb = Module::Build->current; print join "|", map { (\$mb->notes(\$_) || {})->{cc_version} // "none" } qw( libfoo_build xs_build )' 2>&1`;
+    die "notes: $out" if $?;
+    $out;
+  };
+
+  local $ENV{FFI_PERFORMANCE_TEST_CC_VERSION} = 'shim one';
+  edit('foo/array.c', '#define MIX', "/* shim */\n#define MIX");
+  build('(foo/array.c changed, compiler one)');
+  is $notes->(), 'shim one|shim one', 'a build records its compiler';
+
+  $ENV{FFI_PERFORMANCE_TEST_CC_VERSION} = 'shim two';
+  my $before = mtimes();
+  sleep 2;
+  build('(nothing changed, compiler two)');
+  is_deeply mtimes(), $before, 'nothing is rebuilt';
+  is $notes->(), 'shim one|shim one', 'so the record of the build that made them is kept';
+
+  edit('foo/array.c', '/* shim */', '/* shim, again */');
+  build('(foo/array.c changed, compiler two)');
+  is $notes->(), 'shim two|shim two', 'a rebuild records the new compiler';
 };
 
 subtest 'compiler configuration change' => sub {

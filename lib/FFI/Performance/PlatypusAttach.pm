@@ -19,9 +19,12 @@ our @EXPORT = (
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
 
+# array arguments are written back: losing this is a failure (cases 52-54)
+our $ARRAY_WRITEBACK = 1;
+
 {
   my $ffi = FFI::Performance::PlatypusCommon->ffi;
-  $ffi->attach( $_ => FFI::Performance::PlatypusCommon->signature($_) )
+  $ffi->attach( [ FFI::Performance::PlatypusCommon->native($_) => $_ ] => FFI::Performance::PlatypusCommon->signature($_) )
     for @FFI::Performance::PlatypusCommon::FUNCTIONS;
 
   # The handle functions are attached into the handle class, as methods, and

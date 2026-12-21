@@ -20,11 +20,17 @@ our @EXPORT = qw(
   test_handle_value test_handle_value_opaque test_handle_first test_handle_first_opaque
   test_handle_peer test_handle_peer_opaque test_handle_mixed test_handle_mixed_opaque
   handle_address
+  test_array_sint32 test_array_sint32_ptr test_array_uint32 test_array_uint8
+  test_array_sint64 test_array_double test_array_string test_array_flip_sint32
+  test_array_mixed
 );
 
 # test4 writes back through its pointers: the benchmark treats losing this
 # as a failure (see case 06 in FFI::Performance::Cases).
 our $WRITEBACK = 1;
+
+# test_array_flip_sint32 writes its array back (cases 52-54)
+our $ARRAY_WRITEBACK = 1;
 
 our $VERSION = '0.01';
 

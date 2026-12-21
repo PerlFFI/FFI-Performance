@@ -200,6 +200,103 @@ either, so it is marked unreliable when either case ran for too little CPU
 time, as the per-case report does.  The direct-call cases are the baseline for FFI-specific
 optimizations; the method call is representative of idiomatic use.
 
+=item Cases 37-55
+
+Array arguments, the microbenchmarks of FFI-Platypus#447: each case passes a
+Perl array reference as a native array.
+
+=over 4
+
+=item 37-40: C<sint32[]>, 8, 64, 256 and 1024 elements
+
+=item 41: C<sint32*>, 64 elements
+
+The same native function as 38, bound as a pointer instead of a variable
+length array.
+
+=item 42-48: C<uint32[]> (64, 256), C<uint8[]> (256, 1024), C<sint64[]> (256) and C<double[]> (64, 256)
+
+=item 49 and 50: C<double[]> of integral doubles and of integers, 64 elements
+
+The same integers, stored as doubles (NVs) in 49 and as integers (IVs) in
+50, so 50 - 49 is the cost of converting an integer element to a C<double>.
+Each check confirms the representation of the input before and after its
+calls, and computes the expected values from separate scalars, so that the
+check does not convert, and so warm, the input the timed code copies.
+
+=item 51: C<string[]>, 16 elements
+
+=item 52-54: C<sint32[]> written back, 8, 64 and 256 elements
+
+=item 55: mixed signature
+
+C<(sint32, double[2], string, sint32[4], opaque, uint8[], size_t)>, like the
+mixed case of FFI-Platypus#447.
+
+=back
+
+The native functions (C<test_array_*> in F<foo/array.c>) return an
+order-sensitive checksum of every element, which the correctness check
+compares against the same checksum computed in Perl, so a missing, extra,
+reordered or wrongly converted element is caught.  The input is
+deterministic and covers each type's range: negative values, unsigned
+values above 2**31, 64-bit values above 2**32, and fractional doubles.
+
+The arrays are made once, in setup, so the timed code measures converting
+the elements and allocating the native buffer, not building the Perl array.
+An implementation may copy elements back after every call (Platypus and
+Affix do, for every array argument), and the checks require a read-only
+case to leave the array as it was, in length and value (3 and 3.0 are the
+same value).  A copy back turns integer elements into doubles, so cases 49
+and 50 copy their input to a fresh array in the timed code, the same way for
+both, and check the copy after the call.  Case 55 computes its expected
+results, with the opaque pointer and with NULL, before any call, from
+separate copies of its inputs, and requires every array argument unchanged
+after both calls.  The write-back function replaces each element
+with its bitwise complement, so repeated calls alternate between the input
+and its complement: the values never accumulate or overflow, and every call
+does the same work.  The write-back checks require both the complement and,
+on a second call, the original values.  An implementation that supports
+array write-back declares it with C<our $ARRAY_WRITEBACK = 1>, and for it a
+complete loss of write-back is a failure; for any other implementation
+the write-back cases are unsupported.
+
+XS copies each array into a buffer allocated with C<Newx> for each call, its
+elements read with C<av_fetch>, and copies back only for the write-back
+function, as a typical hand-written binding does.  Affix has no separate
+variable length array type: its C<sint32[]> and C<sint32*> cases use the
+same C<Pointer[SInt32]> binding.
+
+At the end the benchmark reports 41 - 38 (C<sint32*> instead of
+C<sint32[]>) and 50 - 49 (integer elements converted to C<double>), and,
+for each series of the same array type at several sizes, two estimates
+from a straight line through the CPU time per call at each size:
+
+=over 4
+
+=item the marginal cost per element
+
+The slope between the smallest and largest size.  It is not the cost of
+element conversion alone: it also includes the native function's own work
+on each element, allocation that grows with the size, cache effects, and
+any size at which an implementation changes how it allocates (for example
+from the stack to the heap).  Where a series has more than two sizes, the
+slope between each pair of adjacent sizes is listed too, so a cost that
+is not linear in the size, or a threshold, shows.
+
+=item the fixed cost per call
+
+The line extrapolated to no elements: an estimate of the call itself, the
+other arguments and any allocation that does not grow with the size, not a
+measurement.  When the slope is not linear it can be far off, even
+negative.
+
+=back
+
+A change to an implementation's element access or conversion should move
+the first more than the second, and a change to per-call overhead the
+second more than the first, but neither isolates one cost.
+
 =back
 
 Integer results are compared as exact decimal strings, so a 64-bit integer
@@ -270,15 +367,15 @@ where Platypus and XS return a plain integer.
 =item Inline
 
 Cases 01-03 and 07-22: the signatures that Inline can wrap automatically.
-Records, variadic functions, callbacks and the native handles of cases
-28-36 would need hand-written glue or typemaps, which is what XS already
-measures.
+Records, variadic functions, callbacks, the native handles of cases 28-36
+and the arrays of cases 37-55 would need hand-written glue or typemaps,
+which is what XS already measures.
 
 =item XS and Inline with 32-bit Perl integers
 
 Without 64-bit IVs, XS and Inline cannot represent C<int64_t> and
 C<uint64_t>, so they leave out cases 15, 16 and 20, and XS also leaves out
-case 26.
+cases 26 and 46.
 
 =item Raw
 
@@ -286,7 +383,8 @@ Cases 01-03, 07-22, 27, 28, 31 and 33.  FFI::Raw has no support for records
 or variadic functions, and the original pointer cases were never written
 for it.  It has no equivalent of C<object(Class)> and no write-back through
 pointers, so of the handle cases only the opaque baselines without an
-output pointer run.
+output pointer run.  FFI::Raw cannot pass a Perl array as a native array,
+so it runs none of the array cases.
 
 =item OO
 
@@ -358,14 +456,113 @@ A comma- or space-separated list of implementations to run (default: all).
 =item C<FFI_PERFORMANCE_CASES>
 
 A comma- or space-separated list of case numbers or ranges to run, for
-example C<01,20-27> (default: all).
+example C<01,20-27> (default: all).  To run only the array cases:
+
+  FFI_PERFORMANCE_CASES=37-55 perl -Mblib bin/ffi-performance-benchmark
+
+and to compare just the Platypus implementations and XS on them, add
+C<FFI_PERFORMANCE_IMPLEMENTATIONS=PlatypusAttach,PlatypusCall,XS>.
 
 =back
 
-The report also lists the version and path of each FFI module that each
-implementation loaded, with the path of its XS library, since every
-implementation is loaded in its own process, and for Affix and AffixNoFast
-which bindings use a specialized XSUB and which use generic dispatch.
+A full run takes much longer with the array cases: at the default
+iteration count, on a 2024 laptop CPU, cases 01-36 take about a minute
+per implementation, while cases 37-55 take about 3 minutes for XS, 5 for
+each Platypus implementation and 8 to 9 for each Affix variant, about half
+an hour in all.  To shorten a run, select the cases and implementations a
+comparison needs, for example only the sizes that matter
+(C<FFI_PERFORMANCE_CASES=37,38,52,53>).  Fewer iterations shorten it too,
+but the report marks a case that ran for less than 0.4 CPU seconds as
+unreliable, and the differences and array estimates that use it as well:
+reduce the iterations only as far as no case of interest is marked.  At a
+quarter of the default count most array cases stay above that on such a
+machine, but the fastest (XS with 8 elements, the mixed signature) do
+not.
+
+The report ends with the environment needed to reproduce a comparison:
+
+=over 4
+
+=item *
+
+the perl, its architecture and integer and floating point sizes, the
+operating system and the CPU;
+
+=item *
+
+how the fixture and XS were built: the compiler (with its own report of
+its version), flags and linker that C<./Build> used, and the libffi flags
+and L<Alien::FFI> the fixture was built with.  C<./Build> keeps these in
+its notes, so they are reported when the benchmark runs in the
+distribution's directory, and otherwise reported as unknown;
+
+=item *
+
+the compiler and optimization flags perl itself was built with;
+
+=item *
+
+L<Alien::FFI> as it is now, in the benchmark's own process, which is what a
+new build would use and not necessarily the libffi any implementation was
+built with or loads;
+
+=item *
+
+C<CC>, C<CFLAGS>, C<LD> and C<LDFLAGS> as they are now, which affect only a
+build and so are not necessarily what the fixture or XS was built with;
+
+=item *
+
+C<FFI_PLATYPUS_DEBUG_NO_CALL_PLAN>, which Platypus reads when it creates each
+function (each worker inherits it), so that runs of the same build with
+and without call plans can be told apart, and any other C<FFI_PLATYPUS_>
+variable that is set;
+
+=item *
+
+the iteration count and the cases run.
+
+=back
+
+The Versions section lists, for each implementation, the version and path
+of each FFI module it loaded, with the path of its XS library, and the
+libffi its worker loaded, in two parts:
+
+=over 4
+
+=item libffi mapped into its process
+
+Every libffi shared library mapped into the worker, by whichever module
+loaded it, so not necessarily one the implementation uses.
+
+=item libffi resolved through Platypus XS
+
+Where FFI::Platypus is loaded, the file holding the C<ffi_call> that a
+lookup through its XS library's handle finds: a mapped libffi, or the XS
+library itself when libffi is statically linked into it.  This is a
+best-effort diagnostic, not proof of where the XS library's calls go: ELF
+symbol interposition can bind them to another library, which the
+benchmark does not try to detect.  If C<ffi_call> is not visible through
+the XS library, as with a static libffi whose symbols are hidden, this is
+reported as not ascertainable rather than as no libffi.
+
+=back
+
+Each libffi's version is the one it reports itself (C<ffi_get_version>),
+asked through FFI::Platypus where the worker has it loaded; libffi before
+3.5 has no C<ffi_get_version> and a static one may not export it, so the
+version can be unknown.  All this needs F</proc/self/maps>, so on other
+systems the libffi is reported as not ascertainable.  For Affix and
+AffixNoFast the report also lists which bindings use a specialized XSUB
+and which use generic dispatch.
+
+The fixture and XS build records are updated only by a build that makes
+the fixture or the XS module: a C<./Build> that finds them up to date keeps
+the record of the build that did, even if the compiler has changed since.
+
+For comparisons across builds of an FFI module, run both on the same
+machine, perl and libffi, interleaved, and ideally pinned to one CPU (for
+example with C<taskset -c 3> on Linux).
 
 =head1 SEE ALSO
 

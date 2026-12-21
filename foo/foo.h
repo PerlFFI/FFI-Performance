@@ -50,4 +50,16 @@ int32_t        test_handle_value(const test_handle_t *);
 test_handle_t *test_handle_peer(const test_handle_t *);
 int32_t        test_handle_mixed(const test_handle_t *, const char *, int32_t, int32_t *);
 
+/* arrays: see foo/array.c */
+#include <stddef.h>
+uint32_t test_array_sint32(const int32_t *, size_t);
+uint32_t test_array_uint32(const uint32_t *, size_t);
+uint32_t test_array_uint8(const uint8_t *, size_t);
+uint32_t test_array_sint64(const int64_t *, size_t);
+uint32_t test_array_double(const double *, size_t);
+uint32_t test_array_string(const char **, size_t);
+uint32_t test_array_flip_sint32(int32_t *, size_t);
+uint32_t test_array_mixed(int32_t, const double[2], const char *, const int32_t[4],
+                          const void *, const uint8_t *, size_t);
+
 #endif

@@ -41,7 +41,21 @@ sub process_xs
     $self->notes(xs_fixture_fingerprint => undef);
     unlink grep { -e } $spec->{obj_file}, $spec->{lib_file};
   }
+  # Record how the XS module was built (xs_build, for the benchmark
+  # report) only when this build actually made it: a build that finds it up
+  # to date must keep the record of the build that did, even if the
+  # compiler has changed since.
+  require Time::HiRes;
+  my $identity = sub { my @st = Time::HiRes::stat($spec->{lib_file}); @st ? join(':', @st[1, 7, 9]) : undef };
+  my $before = $identity->();
   $self->SUPER::process_xs($file);
+  my $after = $identity->();
+  if(!defined $before || !defined $after || $before ne $after)
+  {
+    my $summary = My::LibFoo->build_summary(%{ $self->cbuilder->{config} || {} });
+    $summary->{extra_compiler_flags} = join ' ', @{ $self->extra_compiler_flags };
+    $self->notes(xs_build => $summary);
+  }
   $self->notes(xs_fixture_fingerprint => $fingerprint);
 }
 
