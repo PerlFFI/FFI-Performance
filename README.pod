@@ -526,13 +526,36 @@ the iteration count and the cases run.
 
 The Versions section lists, for each implementation, the version and path
 of each FFI module it loaded, with the path of its XS library, and the
-libffi its worker actually loaded: the path of each libffi mapped into the
-worker (or, if none is, one linked into FFI::Platypus's XS library) and
-the version that libffi itself reports, where the worker has FFI::Platypus
-loaded to ask it.  Finding the libffi needs F</proc/self/maps>, so on other
-systems it is reported as not ascertainable.  For Affix and AffixNoFast
-the report also lists which bindings use a specialized XSUB and which use
-generic dispatch.
+libffi its worker loaded, in two parts:
+
+=over 4
+
+=item libffi mapped into its process
+
+Every libffi shared library mapped into the worker, by whichever module
+loaded it, so not necessarily one the implementation uses.
+
+=item libffi FFI::Platypus calls
+
+Where FFI::Platypus is loaded, the file holding the C<ffi_call> its XS
+library resolves: a mapped libffi, or the XS library itself when libffi is
+statically linked into it.  If C<ffi_call> is not visible through the XS
+library, as with a static libffi whose symbols are hidden, this is reported
+as not ascertainable rather than as no libffi.
+
+=back
+
+Each libffi's version is the one it reports itself (C<ffi_get_version>),
+asked through FFI::Platypus where the worker has it loaded; libffi before
+3.5 has no C<ffi_get_version> and a static one may not export it, so the
+version can be unknown.  All this needs F</proc/self/maps>, so on other
+systems the libffi is reported as not ascertainable.  For Affix and
+AffixNoFast the report also lists which bindings use a specialized XSUB
+and which use generic dispatch.
+
+The fixture and XS build records are updated only by a build that makes
+the fixture or the XS module: a C<./Build> that finds them up to date keeps
+the record of the build that did, even if the compiler has changed since.
 
 For comparisons across builds of an FFI module, run both on the same
 machine, perl and libffi, interleaved, and ideally pinned to one CPU (for

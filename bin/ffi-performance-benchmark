@@ -58,7 +58,7 @@ my %unsupported;   # type => [ "case: reason" ]
 my %failed;        # type => reason
 my %versions;      # type => [ "Module version (path; XS library)" ]
 my %dispatch;      # type => { function => 'fast' | 'generic' }
-my %libffi;        # type => [ "libffi VERSION (PATH)" ], or undef if unknown
+my %libffi;        # type => { mapped => [...], platypus => ... }, or undef if unknown
 
 foreach my $type (@types)
 {
@@ -270,9 +270,15 @@ if(%versions)
   {
     say "  $type: ", (@{ $versions{$type} } ? join('; ', @{ $versions{$type} }) : 'no FFI modules');
     my $libffi = $libffi{$type};
-    say "  $type loaded: ", !defined $libffi ? "libffi not ascertainable on $^O"
-                          : @$libffi        ? join('; ', @$libffi)
-                          :                   'no libffi';
+    if(!defined $libffi)
+    {
+      say "    libffi: not ascertainable on $^O";
+      next;
+    }
+    # every libffi mapped into the worker, by whichever module loaded it
+    say "    libffi mapped into its process: ", @{ $libffi->{mapped} } ? join('; ', @{ $libffi->{mapped} }) : 'none';
+    # the one FFI::Platypus calls, where it is loaded
+    say "    libffi FFI::Platypus calls: $libffi->{platypus}" if defined $libffi->{platypus};
   }
 }
 

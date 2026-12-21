@@ -46,17 +46,67 @@ subtest 'loaded XS libraries are reported' => sub {
 subtest 'the libffi a worker loaded' => sub {
   my $platypus = FFI::Performance::Worker->run( type => 'PlatypusAttach', mode => 'check', cases => [ 1 ] );
   my $xs       = FFI::Performance::Worker->run( type => 'XS',             mode => 'check', cases => [ 1 ] );
-  if(-r '/proc/self/maps')
-  {
-    is scalar @{ $platypus->{libffi} }, 1, 'Platypus: one libffi';
-    like slashes($platypus->{libffi}->[0]), qr{^libffi (?:\d\S*|unknown version) \((?:/\S*libffi\S*|linked into \S+)\)$},
-      'Platypus: with its version and path';
-    is_deeply $xs->{libffi}, [], 'XS: none';
-  }
-  else
+  unless(-r '/proc/self/maps')
   {
     is $platypus->{libffi}, undef, 'not ascertainable without /proc/self/maps';
+    return;
   }
+  # any number of libffi may be mapped (by any module), and Platypus may
+  # link one statically, or an old one without ffi_get_version
+  my $entry = qr{\(libffi (?:\d\S*|, version unknown)\)};
+  like slashes($_), qr{^/\S*libffi\S* $entry$}, "Platypus: mapped $_" for @{ $platypus->{libffi}->{mapped} };
+  like slashes($platypus->{libffi}->{platypus}), qr{^(?:/\S*libffi\S* $entry|statically linked into \S+ $entry|not ascertainable: .+)$},
+    'Platypus: the libffi it calls';
+  is $xs->{libffi}->{platypus}, undef, 'XS: no Platypus libffi';
+};
+
+# A shared library with a static libffi linked in, as a Platypus built
+# against a static libffi has, in three forms: exporting libffi's symbols,
+# exporting ffi_call but not ffi_get_version (as libffi before 3.5, or with
+# hidden symbols), and exporting neither.  Each is loaded in this process,
+# where FFI::Platypus has its own libffi mapped too.
+subtest 'a statically linked libffi' => sub {
+  plan skip_all => 'needs /proc/self/maps and GNU ld version scripts' unless $^O eq 'linux' && -r '/proc/self/maps';
+  require Alien::FFI;
+  require FFI::Platypus;
+  require File::Temp;
+  require Config;
+  my($archive) = grep { -f } map { "$_/libffi.a" } map { /^-L(.*)/ ? $1 : () } split ' ', Alien::FFI->libs;
+  plan skip_all => 'no static libffi from Alien::FFI' unless $archive;
+  my $dir = File::Temp::tempdir( CLEANUP => 1 );
+  open my $fh, '>', "$dir/stub.c" or die "$dir/stub.c: $!";
+  print $fh "int ffi_performance_stub(void) { return 1; }\n";
+  close $fh;
+
+  my %lib;
+  foreach my $form ([ full => undef ], [ noversion => 'ffi_call; ffi_performance_stub;' ], [ hidden => 'ffi_performance_stub;' ])
+  {
+    my($name, $exports) = @$form;
+    my @script;
+    if(defined $exports)
+    {
+      open my $vs, '>', "$dir/$name.map" or die "$dir/$name.map: $!";
+      print $vs "{ global: $exports local: *; };\n";
+      close $vs;
+      @script = ("-Wl,--version-script=$dir/$name.map");
+    }
+    my $so = "$dir/lib$name.so";
+    my $out = `$Config::Config{cc} -shared -fPIC -o '$so' '$dir/stub.c' -Wl,--whole-archive '$archive' -Wl,--no-whole-archive @script 2>&1`;
+    plan skip_all => "unable to link a static libffi into a shared library: $out" if $?;
+    $lib{$name} = $so;
+  }
+
+  # keep each loaded while it is looked at
+  my @keep = map { my $ffi = FFI::Platypus->new( api => 2, lib => [$_] ); $ffi->find_symbol('ffi_performance_stub') or die "$_ not loaded"; $ffi } values %lib;
+  my @maps = FFI::Performance::Worker::_maps();
+  like FFI::Performance::Worker::_platypus_libffi($lib{full}, \@maps), qr{^statically linked into \Q$lib{full}\E \(libffi \d\S*\)$},
+    'statically linked, with its version';
+  is FFI::Performance::Worker::_platypus_libffi($lib{noversion}, \@maps), "statically linked into $lib{noversion} (libffi, version unknown)",
+    'statically linked, without ffi_get_version';
+  is FFI::Performance::Worker::_platypus_libffi($lib{hidden}, \@maps), "not ascertainable: ffi_call is not visible through $lib{hidden}",
+    'statically linked and hidden';
+  ok !(grep { m{/lib(?:full|noversion|hidden)\.so} } map { $_->[2] } grep { $_->[2] =~ m{/libffi[^/]*\.so} } @maps),
+    'none of them listed as a mapped libffi';
 };
 
 subtest 'a worker that fails to load' => sub {

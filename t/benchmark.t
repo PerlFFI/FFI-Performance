@@ -51,7 +51,7 @@ subtest 'all good' => sub {
     if eval { require Alien::FFI; 1 };
   like $out, qr/^  CC, CFLAGS, LD, LDFLAGS now \(used only by a build, which may have had others\): /m, 'build variables qualified';
   like $out, qr/^  FFI_PLATYPUS_DEBUG_NO_CALL_PLAN: 1$/m, 'call plan setting reported';
-  like $out, qr/^  FakeGood loaded: (?:no libffi|libffi .*|libffi not ascertainable on \S+)$/m, 'loaded libffi reported';
+  like $out, qr/^  FakeGood: .*\n    libffi(?: mapped into its process: .+|: not ascertainable on \S+)$/m, 'mapped libffi reported';
   like $out, qr/^## Differences ##\n\n  CPU time per call: case - baseline\n\n  29 - 28: object argument conversion\n    FakeGood: +[-\d.]+ ns - +[-\d.]+ ns = +[-+\d.]+ ns\n +\(unreliable: too few iterations for a reliable count of 29 and 28\)$/m,
     'difference from the baseline reported, and marked unreliable';
   like $out, qr/^  30 - 29: method dispatch$/m, 'method dispatch difference reported';

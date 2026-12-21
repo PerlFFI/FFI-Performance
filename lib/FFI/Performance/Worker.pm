@@ -165,28 +165,65 @@ sub work
 
 # The libffi this process actually uses, which need not be the one
 # Alien::FFI reports now (a module may have been built against another, or
-# link the system libffi): an array reference of "libffi VERSION (PATH)"
-# for each libffi shared library mapped into the process, or, if there is
-# none, for a libffi linked into FFI::Platypus's XS library; undef where
-# this cannot be found out (no /proc/self/maps).  The version is libffi's
-# own ffi_get_version, called through FFI::Platypus when this process has
-# already loaded it, as this does not load anything new.
+# link the system libffi).  Returns undef where this cannot be found out
+# (no /proc/self/maps), otherwise a hash reference:
+#
+#   mapped    every libffi shared library mapped into the process, by
+#             whichever module loaded it: "PATH (libffi VERSION)"
+#   platypus  if FFI::Platypus is loaded, the libffi it calls: the file
+#             holding the ffi_call that its XS library resolves, which is
+#             a mapped libffi or, statically linked, the XS library
+#             itself; or why that cannot be found out
+#
+# The version is libffi's own ffi_get_version, called through FFI::Platypus
+# when it is already loaded (so this loads nothing new); libffi before 3.5
+# has no ffi_get_version, and a static libffi may not export it, so a
+# version can be unknown.
 sub loaded_libffi
 {
-  open my $fh, '<', '/proc/self/maps' or return undef;
+  my @maps = _maps();
+  return undef unless @maps;
+
   my %seen;
-  my @libs = grep { !$seen{$_}++ } map { m{\s(/\S*/libffi[^/\s]*\.so[^/\s]*)$} ? $1 : () } <$fh>;
-  close $fh;
-  my @found = map { "libffi @{[ libffi_version($_) // 'unknown version' ]} ($_)" } @libs;
-  if(!@found && $INC{'FFI/Platypus.pm'})
+  my @mapped = grep { !$seen{$_}++ } map { $_->[2] } grep { $_->[2] =~ m{/libffi[^/]*\.so[^/]*$} } @maps;
+  my %info = ( mapped => [ map { "$_ (" . _libffi_label($_) . ')' } @mapped ] );
+
+  if($INC{'FFI/Platypus.pm'})
   {
-    foreach my $xs (xs_libraries('FFI::Platypus'))
-    {
-      my $version = libffi_version($xs);
-      push @found, "libffi $version (linked into $xs)" if defined $version;
-    }
+    my @xs = xs_libraries('FFI::Platypus');
+    $info{platypus} = @xs ? join('; ', map { _platypus_libffi($_, \@maps) } @xs) : 'not ascertainable: no FFI::Platypus XS library found';
   }
-  \@found;
+  \%info;
+}
+
+# [ low address, high address, path ] for each mapped file
+sub _maps
+{
+  open my $fh, '<', '/proc/self/maps' or return ();
+  no warnings 'portable';   # 64-bit addresses on a 64-bit perl
+  my @maps = map { m{^([0-9a-f]+)-([0-9a-f]+)\s+\S+\s+\S+\s+\S+\s+\S+\s+(/.*?)\s*$} ? [ hex $1, hex $2, $3 ] : () } <$fh>;
+  close $fh;
+  @maps;
+}
+
+sub _platypus_libffi
+{
+  my($xs, $maps) = @_;
+  my $address = eval { FFI::Platypus->new( api => 2, lib => [$xs] )->find_symbol('ffi_call') };
+  return "not ascertainable: ffi_call is not visible through $xs" unless $address;
+  my($region) = grep { $address >= $_->[0] && $address < $_->[1] } @$maps;
+  return "not ascertainable: ffi_call (through $xs) is not in a mapped file" unless $region;
+  my $path = $region->[2];
+  require Cwd;
+  my $same = (Cwd::abs_path($path) // $path) eq (Cwd::abs_path($xs) // $xs);
+  $same ? "statically linked into $xs (" . _libffi_label($xs) . ')'
+        : "$path (" . _libffi_label($path) . ')';
+}
+
+sub _libffi_label
+{
+  my $version = libffi_version($_[0]);
+  defined $version ? "libffi $version" : 'libffi, version unknown';
 }
 
 sub libffi_version
@@ -303,9 +340,10 @@ every XS library loaded in the worker
 
 =item libffi
 
-C<"libffi VERSION (PATH)"> for each libffi the worker has loaded (mapped
-into the process, or linked into FFI::Platypus), or undef where that
-cannot be found out (no F</proc/self/maps>)
+undef where it cannot be found out (no F</proc/self/maps>), otherwise
+C<mapped>, C<"PATH (libffi VERSION)"> for every libffi shared library
+mapped into the worker by any module, and, if FFI::Platypus is loaded,
+C<platypus>, the libffi it calls (or why that is not ascertainable)
 
 =item dispatch
 
