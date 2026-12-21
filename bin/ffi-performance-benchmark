@@ -277,8 +277,10 @@ if(%versions)
     }
     # every libffi mapped into the worker, by whichever module loaded it
     say "    libffi mapped into its process: ", @{ $libffi->{mapped} } ? join('; ', @{ $libffi->{mapped} }) : 'none';
-    # the one FFI::Platypus calls, where it is loaded
-    say "    libffi FFI::Platypus calls: $libffi->{platypus}" if defined $libffi->{platypus};
+    # where FFI::Platypus is loaded, the libffi a lookup of ffi_call through
+    # its XS library finds (best effort: interposition can bind its calls
+    # elsewhere)
+    say "    libffi resolved through Platypus XS: $libffi->{platypus}" if defined $libffi->{platypus};
   }
 }
 

@@ -99,8 +99,19 @@ subtest 'a statically linked libffi' => sub {
   # keep each loaded while it is looked at
   my @keep = map { my $ffi = FFI::Platypus->new( api => 2, lib => [$_] ); $ffi->find_symbol('ffi_performance_stub') or die "$_ not loaded"; $ffi } values %lib;
   my @maps = FFI::Performance::Worker::_maps();
-  like FFI::Performance::Worker::_platypus_libffi($lib{full}, \@maps), qr{^statically linked into \Q$lib{full}\E \(libffi \d\S*\)$},
-    'statically linked, with its version';
+  # libffi before 3.5 has no ffi_get_version, so an older archive gives
+  # an unknown version even with every symbol exported
+  my $has_version = FFI::Platypus->new( api => 2, lib => [ $lib{full} ] )->find_symbol('ffi_get_version');
+  if($has_version)
+  {
+    like FFI::Performance::Worker::_platypus_libffi($lib{full}, \@maps), qr{^statically linked into \Q$lib{full}\E \(libffi \d\S*\)$},
+      'statically linked, with its version';
+  }
+  else
+  {
+    is FFI::Performance::Worker::_platypus_libffi($lib{full}, \@maps), "statically linked into $lib{full} (libffi, version unknown)",
+      'statically linked, from a libffi without ffi_get_version';
+  }
   is FFI::Performance::Worker::_platypus_libffi($lib{noversion}, \@maps), "statically linked into $lib{noversion} (libffi, version unknown)",
     'statically linked, without ffi_get_version';
   is FFI::Performance::Worker::_platypus_libffi($lib{hidden}, \@maps), "not ascertainable: ffi_call is not visible through $lib{hidden}",

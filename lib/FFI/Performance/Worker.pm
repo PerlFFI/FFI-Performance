@@ -170,10 +170,13 @@ sub work
 #
 #   mapped    every libffi shared library mapped into the process, by
 #             whichever module loaded it: "PATH (libffi VERSION)"
-#   platypus  if FFI::Platypus is loaded, the libffi it calls: the file
-#             holding the ffi_call that its XS library resolves, which is
-#             a mapped libffi or, statically linked, the XS library
-#             itself; or why that cannot be found out
+#   platypus  if FFI::Platypus is loaded, the libffi resolved through its
+#             XS library: the file holding the ffi_call that a lookup
+#             through the XS library's handle finds, which is a mapped
+#             libffi or, statically linked, the XS library itself; or why
+#             that cannot be found out.  This is a best-effort lookup, not
+#             proof of where the XS library's own calls bind: symbol
+#             interposition can bind them elsewhere.
 #
 # The version is libffi's own ffi_get_version, called through FFI::Platypus
 # when it is already loaded (so this loads nothing new); libffi before 3.5
@@ -343,7 +346,9 @@ every XS library loaded in the worker
 undef where it cannot be found out (no F</proc/self/maps>), otherwise
 C<mapped>, C<"PATH (libffi VERSION)"> for every libffi shared library
 mapped into the worker by any module, and, if FFI::Platypus is loaded,
-C<platypus>, the libffi it calls (or why that is not ascertainable)
+C<platypus>, the libffi that looking up C<ffi_call> through its XS library
+finds (or why that is not ascertainable): a best-effort lookup, as symbol
+interposition can bind the XS library's own calls elsewhere
 
 =item dispatch
 

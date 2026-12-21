@@ -535,13 +535,16 @@ libffi its worker loaded, in two parts:
 Every libffi shared library mapped into the worker, by whichever module
 loaded it, so not necessarily one the implementation uses.
 
-=item libffi FFI::Platypus calls
+=item libffi resolved through Platypus XS
 
-Where FFI::Platypus is loaded, the file holding the C<ffi_call> its XS
-library resolves: a mapped libffi, or the XS library itself when libffi is
-statically linked into it.  If C<ffi_call> is not visible through the XS
-library, as with a static libffi whose symbols are hidden, this is reported
-as not ascertainable rather than as no libffi.
+Where FFI::Platypus is loaded, the file holding the C<ffi_call> that a
+lookup through its XS library's handle finds: a mapped libffi, or the XS
+library itself when libffi is statically linked into it.  This is a
+best-effort diagnostic, not proof of where the XS library's calls go: ELF
+symbol interposition can bind them to another library, which the
+benchmark does not try to detect.  If C<ffi_call> is not visible through
+the XS library, as with a static libffi whose symbols are hidden, this is
+reported as not ascertainable rather than as no libffi.
 
 =back
 
